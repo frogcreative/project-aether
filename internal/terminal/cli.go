@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -26,7 +27,43 @@ type CLI struct {
 	Log     *logx.Logger
 }
 
+// parseWalk reads "x z" or "x y z" and returns the centre of that block column.
+func parseWalk(arg string) (world.Vec3, bool) {
+	fields := strings.Fields(strings.ReplaceAll(arg, ",", " "))
+	if len(fields) != 2 && len(fields) != 3 {
+		return world.Vec3{}, false
+	}
+	n := make([]float64, len(fields))
+	for i, f := range fields {
+		v, err := strconv.ParseFloat(f, 64)
+		if err != nil || math.IsNaN(v) || math.Abs(v) > 30_000_000 {
+			return world.Vec3{}, false
+		}
+		n[i] = math.Floor(v) + 0.5
+	}
+	return world.Vec3{X: float32(n[0]), Z: float32(n[len(n)-1])}, true
+}
+
+func (c *CLI) walk(arg string) {
+	dest, ok := parseWalk(arg)
+	st := c.Brain.Status()
+	switch {
+	case !ok:
+		fmt.Println("pakai: /walk <x> <y> <z> atau /walk <x> <z>")
+	case c.Manager.State() != "Connected":
+		fmt.Println("belum terhubung; /connect dulu")
+	case st.Paused:
+		fmt.Println("AI sedang dijeda; /resume dulu")
+	case st.Dead:
+		fmt.Println("bot sedang mati, tunggu respawn")
+	default:
+		c.Brain.OrderWalk(dest)
+		fmt.Printf("Oke, jalan ke X %.0f, Z %.0f.\n", math.Floor(float64(dest.X)), math.Floor(float64(dest.Z)))
+	}
+}
+
 const help = `/help /status /connect /disconnect /chat <pesan> /goals /memory
+/walk <x> <y> <z> (jalan ke koordinat)
 /inventory /errors /stop (jeda AI) /resume /exit
 /ui /click <nomor> /submit [json] /close (form dan menu server)`
 
@@ -90,6 +127,8 @@ func (c *CLI) command(ctx context.Context, line string) bool {
 		} else if err := c.Manager.Chat(arg); err != nil {
 			fmt.Println(err)
 		}
+	case "/walk":
+		c.walk(arg)
 	case "/goals":
 		items, err := c.Memory.Goals(ctx, 15)
 		list("Tujuan terbaru", items, err)

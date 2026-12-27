@@ -45,6 +45,9 @@ func (b *Brain) abort(status, note string) {
 func (b *Brain) fail(err error) {
 	goal := b.current.intent.Goal
 	b.Log.Error("tujuan %s gagal: %v", goal, err)
+	if errors.Is(err, skills.ErrNoPath) {
+		b.Log.Error("diagnosa jalur: %s", skills.Surroundings(b.World, b.World.Position()))
+	}
 	b.blocked[goal] = time.Now().Add(2 * time.Minute)
 	if from := b.current.intent.from; from != "" {
 		b.say(from, "Maaf, aku gak bisa lanjut: "+err.Error())
@@ -77,6 +80,10 @@ func (b *Brain) run(snap world.Snapshot, in *navigation.Input) {
 		t.skill = nil
 		if t.step >= len(t.intent.Actions) {
 			t.step--
+			if t.intent.Goal == "walk" {
+				p := world.FeetPos(in.Position)
+				b.Log.Info("Sampai di X %d, Y %d, Z %d.", p.X, p.Y, p.Z)
+			}
 			b.abort("completed", "")
 		}
 	case time.Since(t.started) > taskLimit:

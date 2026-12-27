@@ -75,6 +75,30 @@ func (c *Chain) Step(e *Env) (bool, error) {
 	return false, err
 }
 
+var ErrNoPath = errors.New("tidak ada jalur")
+
+// Surroundings lists the blocks around a player, for diagnosing path failures.
+func Surroundings(w *world.State, eye world.Vec3) string {
+	f := world.FeetPos(eye)
+	var b strings.Builder
+	fmt.Fprintf(&b, "kaki di %d %d %d (urutan: bawah,kaki,kepala,atas)", f.X, f.Y, f.Z)
+	for _, d := range []struct {
+		label string
+		x, z  int
+	}{{"sini", 0, 0}, {"+x", 1, 0}, {"-x", -1, 0}, {"+z", 0, 1}, {"-z", 0, -1}} {
+		names := make([]string, 0, 4)
+		for y := -1; y <= 2; y++ {
+			n := strings.TrimPrefix(w.Name(f.Add(d.x, y, d.z)), "minecraft:")
+			if n == "" {
+				n = "?"
+			}
+			names = append(names, n)
+		}
+		fmt.Fprintf(&b, "\n  %s: %s", d.label, strings.Join(names, ","))
+	}
+	return b.String()
+}
+
 // mover walks until a goal block is reached, replanning when needed.
 type mover struct {
 	planned bool
@@ -96,10 +120,15 @@ func (m *mover) to(e *Env, goal func(world.Pos) bool, target world.Vec3) (bool, 
 				c := p.Center()
 				return math.Abs(float64(c.X-target.X)) + math.Abs(float64(c.Z-target.Z)) + math.Abs(float64(c.Y-target.Y))/2
 			}
-			path, _ := navigation.Find(e.World, e.feet(), goal, h, 4000)
+			start := e.feet()
+			// On a dirt path, slab or farmland the feet are inside the floor block.
+			if e.World.Class(start) == world.Solid {
+				start = start.Add(0, 1, 0)
+			}
+			path, _ := navigation.Find(e.World, start, goal, h, 4000)
 			if len(path) == 0 {
 				*m = mover{}
-				return false, errors.New("tidak ada jalur")
+				return false, ErrNoPath
 			}
 			e.Nav.SetPath(path)
 		} else {

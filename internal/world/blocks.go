@@ -44,6 +44,11 @@ var passableNames = map[string]bool{
 	"lilac": true, "rose_bush": true, "peony": true, "brown_mushroom": true, "red_mushroom": true,
 	"wheat": true, "carrots": true, "potatoes": true, "beetroot": true, "reeds": true,
 	"seagrass": true, "leaf_litter": true, "bush": true, "firefly_bush": true, "wildflowers": true,
+	"short_dry_grass": true, "tall_dry_grass": true, "pink_petals": true, "torchflower": true,
+	"open_eyeblossom": true, "closed_eyeblossom": true, "rail": true, "golden_rail": true,
+	"detector_rail": true, "activator_rail": true, "redstone_wire": true, "trip_wire": true,
+	"lever": true, "pumpkin_stem": true, "melon_stem": true,
+	"portal": true, // nether portal, no collision; end portals stay blocked because they teleport at once
 }
 
 var hazardNames = map[string]bool{
@@ -61,7 +66,8 @@ func Classify(name string) Class {
 		return Liquid
 	case passableNames[n], strings.HasSuffix(n, "_sapling"), strings.HasSuffix(n, "_sign"),
 		strings.HasSuffix(n, "_button"), strings.HasSuffix(n, "_carpet"), strings.HasSuffix(n, "_flower"),
-		strings.HasSuffix(n, "pressure_plate"):
+		strings.HasSuffix(n, "pressure_plate"), strings.HasSuffix(n, "_torch"),
+		strings.HasPrefix(n, "light_block"):
 		return Passable
 	}
 	return Solid

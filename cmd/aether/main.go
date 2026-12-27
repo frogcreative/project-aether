@@ -20,7 +20,7 @@ import (
 	"github.com/frogcreative/project-aether/internal/world"
 )
 
-const version = "0.5.3"
+const version = "0.5.6"
 
 func main() {
 	if err := run(); err != nil {

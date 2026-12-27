@@ -98,6 +98,7 @@ type Brain struct {
 	mu     sync.Mutex
 	status Status
 	paused bool
+	walkTo *world.Vec3 // pending /walk order
 
 	// Below: owned by the Run goroutine.
 	ctx       context.Context
@@ -172,6 +173,7 @@ func (b *Brain) check(err error) {
 
 func (b *Brain) start(ctx context.Context, act Actuator) {
 	b.ctx, b.act = ctx, act
+	b.takeWalk() // drop an order left from the previous session
 	b.walker = navigation.Walker{}
 	b.posRev, b.hold = b.World.Snapshot().PosRev, 0
 	b.readyAt = time.Now().Add(5 * time.Second)
@@ -267,8 +269,13 @@ func (b *Brain) tick(now time.Time) error {
 	if b.isPaused() {
 		b.abort("cancelled", "dihentikan operator")
 		b.walker.Stop()
-	} else if b.ticks%20 == 0 && now.After(b.readyAt) && !b.act.UIPending() {
-		b.decide(now, snap)
+	} else {
+		if dest := b.takeWalk(); dest != nil {
+			b.walkOrdered(*dest)
+		}
+		if b.ticks%20 == 0 && now.After(b.readyAt) && !b.act.UIPending() {
+			b.decide(now, snap)
+		}
 	}
 
 	// Geyser accepts a teleport only when the reported position matches within 0.1 block.

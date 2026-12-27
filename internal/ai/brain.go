@@ -55,11 +55,11 @@ const (
 
 type task struct {
 	corrected int // times the server moved the bot back
-	id        int64
-	intent    Intent
-	step      int
-	started   time.Time
-	skill     skills.Skill
+	id      int64
+	intent  Intent
+	step    int
+	started time.Time
+	skill   skills.Skill
 }
 
 // Permissions limit what the bot may do to the shared world.
@@ -110,7 +110,7 @@ type Brain struct {
 	jobs      chan llmJob
 	ticks     uint64
 	posRev    uint64
-	hold      int       // ticks to stand still after the server moved us
+	hold      int // ticks to stand still after the server moved us
 	readyAt   time.Time // join screens may appear before this
 
 	greeted   map[string]bool
@@ -120,19 +120,19 @@ type Brain struct {
 	dangerUntil time.Time // no new flee or chase right after one failed
 	auraWait    int
 	sent        world.Vec3 // last position reported to the server
-	strollUntil time.Time  // walk around before starting work
+	strollUntil time.Time // walk around before starting work
 	restUntil   time.Time
 	listenUntil time.Time
 	speaker     string
 	lastSaid    string
-	blocked     map[string]time.Time // goals that failed recently
-	avoid       []world.Vec3
-	lastAsk     time.Time
-	lastInv     map[string]int // inventory while last alive
-	lastPos     world.Vec3
-	death       *memory.Death
-	cause       string // DeathInfo may arrive before health reaches zero
-	causeAt     time.Time
+	blocked   map[string]time.Time // goals that failed recently
+	avoid     []world.Vec3
+	lastAsk   time.Time
+	lastInv   map[string]int // inventory while last alive
+	lastPos   world.Vec3
+	death     *memory.Death
+	cause     string // DeathInfo may arrive before health reaches zero
+	causeAt   time.Time
 }
 
 func (b *Brain) SetPaused(p bool) {

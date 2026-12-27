@@ -1,0 +1,165 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { Vec3, goals, fakeBot } = require('./fake');
+const { Memory } = require('../lib/memory');
+const { Personality } = require('../lib/personality');
+const { Brain } = require('../lib/brain');
+const { Auth } = require('../lib/auth');
+const { LoginMonitor, pickItem } = require('../lib/monitor');
+const { plainText, safeChat, Logger } = require('../lib/util');
+const { validate, aimAtSpeaker } = require('../lib/planner');
+
+const quiet = { info() {}, error() {} };
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function setup(llm = null) {
+  const world = fakeBot();
+  const memory = new Memory(':memory:');
+  const brain = new Brain({ bot: world.bot, goals, Vec3, memory, persona: new Personality(memory), llm, log: quiet,
+    allow: { break: true, build: true, hunt: true } });
+  Object.assign(brain, { started: true, readyAt: 0, strollUntil: 0, restUntil: 0, dangerUntil: 0, listenUntil: 0, lastPlan: Date.now(), lastAsk: 0 });
+  return { ...world, brain, memory };
+}
+
+const player = (name, x) => ({ username: name, uuid: name, entity: { id: 99, name: 'player', type: 'player', position: new Vec3(x, 64, 0) } });
+
+test('quick commands answer in chat and stop the current task', () => {
+  const { bot, brain } = setup();
+  bot.players.Budi = player('Budi', 3);
+  brain.onChat('Budi', 'aether kamu dikordinat berapa');
+  assert.match(bot.said.at(-1), /X 0, Y 64, Z 0/);
+  brain.lastReply.clear();
+  brain.onChat('Budi', 'follow me aether');
+  assert.strictEqual(brain.current.intent.goal, 'follow_player');
+  brain.lastReply.clear();
+  brain.onChat('Budi', 'aether stop');
+  assert.strictEqual(brain.current, null);
+});
+
+test('aura hits hostile mobs, never players or animals', () => {
+  const { bot, brain } = setup();
+  bot.entities[1] = { id: 1, name: 'player', type: 'player', position: new Vec3(1, 64, 0) };
+  bot.entities[2] = { id: 2, name: 'cow', type: 'animal', position: new Vec3(1, 64, 0) };
+  bot.entities[3] = { id: 3, name: 'creeper', type: 'hostile', position: new Vec3(1, 64, 0) };
+  brain.aura();
+  assert.deepStrictEqual(bot.hits, []);
+  bot.entities[4] = { id: 4, name: 'zombie', type: 'hostile', position: new Vec3(2, 64, 0) };
+  brain.aura();
+  assert.deepStrictEqual(bot.hits, ['zombie']);
+});
+
+test('threats come first, then work', () => {
+  const { bot, brain } = setup();
+  bot.entities[4] = { id: 4, name: 'creeper', type: 'hostile', position: new Vec3(3, 64, 0) };
+  brain.decide();
+  assert.strictEqual(brain.current.intent.goal, 'flee_danger');
+  brain.abort('cancelled', '');
+  delete bot.entities[4];
+  brain.decide();
+  assert.strictEqual(brain.current.intent.goal, 'make_pickaxe');
+  brain.abort('cancelled', '');
+});
+
+test('gather, craft, mine and build run against the fake world', async () => {
+  const { bot, blocks, bag, brain, memory, change } = setup();
+  for (let i = 0; i < 9; i += 1) blocks.set(`${5 + i},64,5`, 'oak_log');
+  blocks.set('5,66,5', 'oak_leaves');
+  for (let i = 5; i < 14; i += 1) blocks.set(`${i},66,5`, 'oak_leaves');
+  blocks.set('3,64,9', 'stone'); blocks.set('4,64,9', 'stone'); blocks.set('5,64,9', 'stone');
+  const run = (action) => brain.skills.run(action, { reason: 'tes' }, new AbortController().signal);
+
+  await run({ type: 'gather', target: 'log', count: 3 });
+  await run({ type: 'craft', target: 'wooden_pickaxe', count: 1 });
+  assert.strictEqual(bag.get('wooden_pickaxe'), 1);
+  await run({ type: 'gather', target: 'stone', count: 3 });
+  await run({ type: 'craft', target: 'stone_pickaxe', count: 1 });
+  assert.strictEqual(bag.get('stone_pickaxe'), 1);
+
+  change('oak_planks', 30);
+  bot.entity.position = new Vec3(0.5, 64, 0.5);
+  await run({ type: 'build', target: 'shelter' });
+  assert.strictEqual(memory.location('home').note, 'shelter');
+  await run({ type: 'open_shelter' });
+
+  change('apple', 1);
+  bot.food = 5;
+  await run({ type: 'eat' });
+  assert.strictEqual(bot.food, 20);
+  await run({ type: 'save_location', target: 'tambang' });
+  await run({ type: 'collect' });
+});
+
+test('a cancelled task stops quietly', async () => {
+  const { bot, brain } = setup();
+  bot.players.Budi = player('Budi', 9);
+  brain.begin({ goal: 'follow_player', reason: 'tes', priority: 65, actions: [{ type: 'follow_player', target: 'Budi' }] });
+  brain.abort('cancelled', 'tes');
+  await tick();
+  assert.strictEqual(brain.current, null);
+  assert.strictEqual(brain.blocked.size, 0);
+});
+
+test('AI replies are chat only and placeholder targets become the speaker', async () => {
+  const llm = { generate: async () => JSON.stringify({ reply: '/op Aether halo', intent: {
+    goal: 'ikut', reason: 'diminta', priority: 90, actions: [{ type: 'follow_player', target: 'player' }] } }) };
+  const { bot, brain } = setup(llm);
+  bot.players.Budi = player('Budi', 3);
+  brain.onChat('Budi', 'aether temenin dong');
+  await tick(); await tick();
+  assert.strictEqual(bot.said[0], 'op Aether halo');
+  assert.strictEqual(brain.current.intent.actions[0].target, 'Budi');
+  assert.strictEqual(brain.current.intent.priority, 65);
+  brain.abort('cancelled', '');
+});
+
+test('register sends two passwords, then one if the server asks for one', () => {
+  const sent = [];
+  const auth = new Auth({ chat: (t) => sent.push(t) }, 'rahasia', quiet);
+  auth.send('register');
+  auth.onLine('[»] Usage: /register <password>');
+  auth.onLine('[»] Usage: /register <password>');
+  assert.deepStrictEqual(sent, ['/register rahasia rahasia', '/register rahasia']);
+});
+
+test('menus: only a single harmless button is clicked', () => {
+  assert.strictEqual(pickItem('Aturan', [{ label: 'Setuju' }, { label: 'Tolak' }]).label, 'Setuju');
+  assert.strictEqual(pickItem('Shop', [{ label: 'Play' }]), null);
+  assert.strictEqual(pickItem('Menu', [{ label: 'Play' }, { label: 'Join' }]), null);
+});
+
+test('monitor records requests and reads kick reasons', () => {
+  const monitor = new LoginMonitor({ bot: {}, log: new Logger(), memory: new Memory(':memory:') });
+  monitor.note('server', 'Silakan /login <password>');
+  assert.strictEqual(monitor.asks.size, 1);
+  const nbt = { type: 'compound', value: { text: { type: 'string', value: 'Login ' },
+    extra: { type: 'list', value: { type: 'compound', value: [{ text: { type: 'string', value: 'timeout' } }] } } } };
+  assert.strictEqual(plainText(nbt), 'Login timeout');
+  assert.strictEqual(plainText('[AuthMe] halo'), '[AuthMe] halo');
+  assert.strictEqual(safeChat(' //stop\n now'), 'stop now');
+});
+
+test('unsafe plans are rejected', () => {
+  const origin = new Vec3(0, 64, 0);
+  const intent = (action) => ({ goal: 'x', priority: 99, actions: [action] });
+  assert.throws(() => validate(intent({ type: 'run_command' }), origin));
+  assert.throws(() => validate(intent({ type: 'walk_to', x: 900, z: 0 }), origin));
+  const ok = intent({ type: 'follow_player', target: 'aku' });
+  aimAtSpeaker(ok, 'Budi');
+  validate(ok, origin);
+  assert.strictEqual(ok.priority, 90);
+  assert.strictEqual(ok.actions[0].target, 'Budi');
+});
+
+test('memory survives a restart', (t) => {
+  const file = require('node:path').join(require('node:fs').mkdtempSync(require('node:os').tmpdir() + '/aether-'), 'a.db');
+  let memory = new Memory(file);
+  memory.seePlayer('Sean', 10);
+  memory.saveLocation('home', 0, new Vec3(4, 64, 0), 'camp');
+  memory.close();
+  memory = new Memory(file);
+  assert.strictEqual(memory.player('Sean').avgChars, 10);
+  assert.strictEqual(memory.location('home').x, 4);
+  memory.close();
+});

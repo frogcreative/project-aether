@@ -5,180 +5,219 @@ const path = require('node:path');
 const readline = require('node:readline');
 const mineflayer = require('mineflayer');
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
-const { quickCommand, parseChat, parseWalk } = require('./commands');
+const { Vec3 } = require('vec3');
+const { quickCommand, parseChat, parseWhisper, parseWalk } = require('./commands');
+const { Logger, findPlayer } = require('./lib/util');
+const { Memory } = require('./lib/memory');
+const { Personality } = require('./lib/personality');
+const { Groq } = require('./lib/llm');
+const { Brain } = require('./lib/brain');
+const { Auth } = require('./lib/auth');
+const { LoginMonitor } = require('./lib/monitor');
 const { version } = require('./package.json');
 
 const envFile = path.join(__dirname, '.env');
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
+const env = process.env;
+const flag = (name) => !/^(false|0|no)$/i.test(env[name] ?? '');
 const config = {
-  host: process.env.MC_HOST || '127.0.0.1',
-  port: Number(process.env.MC_PORT || 25565),
-  username: process.env.MC_USERNAME || 'Aether',
-  version: process.env.MC_VERSION || false,
-  password: process.env.AUTH_PASSWORD || '',
+  host: env.MC_HOST || '127.0.0.1',
+  port: Number(env.MC_PORT || 25565),
+  username: env.MC_USERNAME || 'Aether',
+  version: env.MC_VERSION || false,
+  password: env.AUTH_PASSWORD || '',
+  planEveryMs: Number(env.PLAN_INTERVAL_SECONDS || 180) * 1000,
+  allow: { break: flag('ALLOW_BREAKING'), build: flag('ALLOW_BUILDING'), hunt: flag('ALLOW_HUNTING') },
+  autoUi: flag('AUTO_UI'),
+  acceptPack: flag('ACCEPT_RESOURCE_PACK'),
+  database: env.DATABASE_PATH || path.join(__dirname, 'data', 'aether.db'),
 };
 
-const log = (text) => console.log(`[AETHER] ${text}`);
-let bot;
-let lastAuth = 0;
+const log = new Logger();
+const memory = new Memory(config.database);
+const persona = new Personality(memory);
+const llm = env.GROQ_API_KEY && env.GROQ_MODEL
+  ? new Groq({ apiKey: env.GROQ_API_KEY, model: env.GROQ_MODEL, maxTokens: Number(env.GROQ_MAX_TOKENS || 250) })
+  : null;
 
-const say = (text) => bot.chat(text.slice(0, 250));
+let session = null; // { bot, brain, auth, monitor }
+let wanted = true;
+let retryTimer = null;
+let retryDelay = 10000;
+let paused = false;
 
-function where() {
-  const p = bot.entity.position.floored();
-  return `X ${p.x}, Y ${p.y}, Z ${p.z}`;
-}
-
-function stop() {
-  bot.pathfinder.setGoal(null);
-  bot.clearControlStates();
-}
-
-function follow(name) {
-  const target = bot.players[name]?.entity;
-  if (!target) {
-    say(`Aku belum lihat kamu. Aku di ${where()}, mendekat ya.`);
-    return;
-  }
-  bot.pathfinder.setGoal(new goals.GoalFollow(target, 2), true);
-  say('Oke, aku ikut kamu.');
-}
-
-function walk(x, z) {
-  log(`Jalan ke X ${x}, Z ${z}`);
-  bot.pathfinder.setGoal(new goals.GoalNearXZ(x, z, 1));
-}
-
-// Register then login on every join. AuthMe refuses the one that does not apply.
-function loginOnJoin(current) {
-  if (!config.password) return log('AUTH_PASSWORD kosong, login dilewati.');
-  const send = (command, label) => {
-    lastAuth = Date.now();
-    current.chat(command);
-    log(`Mengirim ${label}.`);
-  };
-  const timers = [
-    setTimeout(() => send(`/register ${config.password}`, '/register'), 1500),
-    setTimeout(() => send(`/login ${config.password}`, '/login'), 3500),
-  ];
-  current.once('end', () => timers.forEach(clearTimeout));
-}
-
-// AuthMe asks through system messages; player chat is never treated as a prompt.
-function authenticate(line) {
-  if (!config.password || Date.now() - lastAuth < 5000) return;
-  if (line.includes('/register')) bot.chat(`/register ${config.password}`);
-  else if (line.includes('/login')) bot.chat(`/login ${config.password}`);
-  else return;
-  lastAuth = Date.now();
-  log('Mengirim login AuthMe.');
-}
-
-function mentionsBot(text) {
-  const lower = text.toLowerCase();
-  return lower.includes('aether') || lower.includes(bot.username.toLowerCase());
-}
-
-// Some chat plugins print only the text, so fall back to the sender id sent with it.
-function speakerOf(line, sender, others) {
-  const parsed = parseChat(line, others);
-  if (parsed) return parsed;
-  const name = sender && others.find((n) => bot.players[n].uuid === sender);
-  if (name) return { name, message: line };
-  // With no id either, only a lone player can be the one who called.
-  if (others.length === 1 && mentionsBot(line) && !line.startsWith('[')) return { name: others[0], message: line };
-  return null;
-}
-
-function onLine(line, position, _json, sender) {
+// System lines go to login and the monitor; player lines go to the brain.
+function onLine({ bot, brain, auth, monitor }, line, position, sender) {
+  if (position === 'game_info') return;
   console.log(`[CHAT] ${line}`);
   if (sender && sender === bot.player?.uuid) return;
   const others = Object.keys(bot.players).filter((n) => n !== bot.username);
-  const chat = speakerOf(line, sender, others);
-  if (!chat) {
-    if (position !== 'chat') authenticate(line);
-    if (mentionsBot(line)) log(`Pengirim tidak diketahui (jenis: ${position}, pemain lain: ${others.join(', ') || 'tidak ada'}).`);
-    return;
-  }
-  if (!mentionsBot(chat.message) && others.length !== 1) return;
 
-  switch (quickCommand(chat.message, bot.username)) {
-    case 'position':
-      say(`Aku di koordinat ${where()}.`);
-      break;
-    case 'follow':
-      follow(chat.name);
-      break;
-    case 'stop':
-      stop();
-      say('Oke, aku diam.');
-      break;
-  }
+  const whisper = parseWhisper(line);
+  if (whisper && others.includes(whisper.name)) return brain.onChat(whisper.name, whisper.message, true);
+  const parsed = parseChat(line, others);
+  if (parsed) return brain.onChat(parsed.name, parsed.message);
+  const byId = sender && others.find((n) => bot.players[n].uuid === sender);
+  if (byId) return brain.onChat(byId, line);
+
+  auth.onLine(line);
+  monitor.note('server', line);
+  // Some chat plugins print the bare text. Only quick commands are trusted then.
+  if (others.length === 1 && !line.startsWith('[') && !/joined|left|bergabung|keluar/i.test(line)
+    && /aether/i.test(line) && quickCommand(line, bot.username)) brain.onChat(others[0], line);
 }
 
 function connect() {
-  log(`Menghubungkan ke ${config.host}:${config.port} sebagai ${config.username}...`);
-  bot = mineflayer.createBot({
-    host: config.host,
-    port: config.port,
-    username: config.username,
-    version: config.version,
-    auth: 'offline',
+  clearTimeout(retryTimer);
+  log.info(`Menghubungkan ke ${config.host}:${config.port} sebagai ${config.username}...`);
+  const bot = mineflayer.createBot({
+    host: config.host, port: config.port, username: config.username, version: config.version, auth: 'offline',
   });
   bot.loadPlugin(pathfinder);
-  const current = bot;
-  // "once", because spawn also fires after a respawn.
-  current.once('spawn', () => loginOnJoin(current));
+  const brain = new Brain({ bot, goals, Vec3, memory, persona, llm, log, allow: config.allow, planEveryMs: config.planEveryMs });
+  brain.paused = paused;
+  const auth = new Auth(bot, config.password, log);
+  const monitor = new LoginMonitor({ bot, log, memory, auth, autoUi: config.autoUi, acceptPack: config.acceptPack });
+  const current = { bot, brain, auth, monitor };
+  session = current;
+  const startedAt = Date.now();
+  let joined = false;
+  let pulled = 0;
 
+  monitor.attach();
   bot.on('spawn', () => {
     const movements = new Movements(bot);
     // Never dig or place while walking, so buildings stay intact.
     movements.canDig = false;
     movements.allow1by1towers = false;
+    movements.allowParkour = false;
     movements.scafoldingBlocks = [];
     bot.pathfinder.setMovements(movements);
-    log(`Masuk (Minecraft ${bot.version}). Posisi: ${where()}`);
+    if (joined) return brain.safely(() => brain.onRespawn());
+    joined = true;
+    log.info(`Masuk (Minecraft ${bot.version}). Posisi: ${brain.where()}`);
+    auth.onJoin();
+    monitor.onSpawn();
+    brain.start();
   });
-  bot.on('messagestr', onLine);
-  bot.on('goal_reached', () => log(`Sampai di ${where()}`));
-  bot.on('path_update', (r) => { if (r.status === 'noPath') log('Tidak ada jalur.'); });
+  bot.on('messagestr', (line, position, _json, sender) => brain.safely(() => onLine(current, line, position, sender)));
+  bot.on('death', () => brain.safely(() => brain.onDeath()));
+  bot._client.on('death_combat_event', (packet) => brain.safely(() => brain.onDeathMessage(packet.message)));
   // The server moved the bot: a teleport, or a rejected step.
-  bot.on('forcedMove', () => log(`Server memindahkan bot ke ${where()}`));
-  bot.on('death', () => { log('Mati, respawn...'); stop(); });
-  bot.on('kicked', (reason) => log(`Di-kick: ${JSON.stringify(reason)}`));
-  bot.on('error', (err) => log(`Error: ${err.message}`));
+  bot.on('forcedMove', () => {
+    if (Date.now() - pulled < 3000) return;
+    pulled = Date.now();
+    log.info(`Server memindahkan bot ke ${brain.where()}`);
+  });
+  bot.on('kicked', (reason) => monitor.onKick(reason));
+  bot.on('error', (err) => log.error(err.message));
   bot.on('end', (reason) => {
-    log(`Terputus (${reason}). Coba lagi 10 detik.`);
-    setTimeout(connect, 10_000);
+    brain.safely(() => brain.stop());
+    auth.stop();
+    monitor.stop();
+    if (session !== current) return;
+    session = null;
+    if (!wanted) return log.info('Terputus.');
+    retryDelay = Date.now() - startedAt < 60000 ? Math.min(retryDelay * 2, 120000) : 10000;
+    log.info(`Terputus (${reason}). Coba lagi ${retryDelay / 1000} detik.`);
+    retryTimer = setTimeout(connect, retryDelay);
   });
 }
 
-const help = '/walk <x> <y> <z> | /walk <x> <z> | /follow <nama> | /stop | /pos | /chat <pesan> | /exit';
+function disconnect() {
+  wanted = false;
+  clearTimeout(retryTimer);
+  session?.bot.quit();
+}
 
-function onInput(line) {
-  const [command, ...args] = line.trim().split(/\s+/);
-  if (command === '/exit') process.exit(0);
-  if (command === '/help') return console.log(help);
-  if (!bot?.entity) return log('Belum masuk ke server.');
-  switch (command) {
+const help = `/help /status /connect /disconnect /chat <pesan> /goals /memory /inventory /errors
+/walk <x> <y> <z> | /walk <x> <z>   /follow <nama>   /pos
+/stop (jeda AI)   /resume   /monitor   /gui   /click <slot>   /close   /exit`;
+
+function list(title, rows) {
+  console.log(`${title} (${rows.length})`);
+  for (const row of rows) console.log(` - ${row}`);
+}
+
+function status() {
+  const bot = session?.bot;
+  const state = session?.brain.status() ?? { goal: '-', activity: 'diam' };
+  console.log(`Koneksi   : ${bot?.entity ? 'Connected' : wanted ? 'Menghubungkan' : 'Disconnected'}`);
+  if (bot?.entity) {
+    console.log(`Posisi    : ${session.brain.where()}\nHealth    : ${bot.health}  Hunger: ${bot.food}`);
+  }
+  console.log(`Tujuan    : ${state.goal}\nAktivitas : ${state.activity}\nAI dijeda : ${paused}`);
+  console.log(llm ? `Groq      : ${llm.usage.requests} request, ${llm.usage.failures} gagal, token ${llm.usage.promptTokens} masuk / ${llm.usage.completionTokens} keluar`
+    : 'Groq      : nonaktif (isi GROQ_API_KEY dan GROQ_MODEL)');
+}
+
+async function command(line) {
+  const [name, ...args] = line.trim().split(/\s+/);
+  const offline = () => !session?.bot.entity && (log.info('Belum masuk ke server.'), true);
+  switch (name) {
+    case '': return;
+    case '/help': return console.log(help);
+    case '/exit':
+      disconnect();
+      session?.brain.stop();
+      memory.close();
+      return process.exit(0);
+    case '/status': return status();
+    case '/connect':
+      if (session) return log.info('Sudah terhubung.');
+      wanted = true;
+      retryDelay = 10000;
+      return connect();
+    case '/disconnect': return disconnect();
+    case '/goals': return list('Tujuan terbaru', memory.goals(15));
+    case '/memory':
+      list('Pengalaman', memory.experiences(15));
+      return list('Lokasi', memory.locations(15).map((l) => `${l.name} dim=${l.dim} (${l.x.toFixed(0)}, ${l.y.toFixed(0)}, ${l.z.toFixed(0)}) ${l.note}`));
+    case '/errors': return list('Riwayat error', log.errors);
+    case '/stop':
+      paused = true;
+      session?.brain.setPaused(true);
+      return console.log('AI dijeda. /resume untuk lanjut.');
+    case '/resume':
+      paused = false;
+      session?.brain.setPaused(false);
+      return console.log('AI dilanjutkan.');
+    case '/monitor': return session ? session.monitor.summary() : log.info('Belum terhubung.');
+    case '/gui': return console.log(session?.monitor.show() ?? 'Belum terhubung.');
+    case '/click':
+      if (!session || !Number.isInteger(Number(args[0]))) return console.log('pakai: /click <slot>');
+      return session.monitor.click(Number(args[0]));
+    case '/close': return session?.monitor.close();
+    default:
+  }
+  if (offline()) return;
+  const { bot, brain } = session;
+  switch (name) {
     case '/walk': {
       const target = parseWalk(args);
-      return target ? walk(target.x, target.z) : console.log('pakai: /walk <x> <y> <z> atau /walk <x> <z>');
+      if (!target) return console.log('pakai: /walk <x> <y> <z> atau /walk <x> <z>');
+      if (paused) return console.log('AI sedang dijeda; /resume dulu.');
+      if (!brain.walkOrder(target.x, target.z)) return log.info('Ditolak: bot sedang menghadapi bahaya.');
+      return console.log(`Oke, jalan ke X ${target.x}, Z ${target.z}.`);
     }
     case '/follow':
-      return follow(args[0]);
-    case '/stop':
-      return stop();
-    case '/pos':
-      return log(where());
-    case '/chat':
-      return say(args.join(' '));
-    default:
-      if (command) console.log(help);
+      if (!args[0] || !findPlayer(bot, args[0])) return console.log('pakai: /follow <nama pemain yang online>');
+      if (paused) return console.log('AI sedang dijeda; /resume dulu.');
+      return brain.obey(findPlayer(bot, args[0]).username, 'follow');
+    case '/pos': return log.info(brain.where());
+    // Sent as typed, so the operator can run server commands.
+    case '/chat': return bot.chat(args.join(' '));
+    case '/inventory': return list('Inventory', bot.inventory.items().map((i) => `${i.name} x${i.count}`));
+    default: return console.log('perintah tidak dikenal; /help');
   }
 }
 
+process.on('unhandledRejection', (err) => log.error(err?.message ?? String(err)));
 console.log(`Project Aether ${version} (Mineflayer). Ketik /help.`);
-readline.createInterface({ input: process.stdin }).on('line', onInput);
-connect();
+if (!llm) log.info('AI (Groq) nonaktif: isi GROQ_API_KEY dan GROQ_MODEL di .env.');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  command(line).catch((err) => log.error(err.message));
+});
+if (flag('AUTO_CONNECT')) connect();
+else wanted = false;

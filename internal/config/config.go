@@ -14,16 +14,16 @@ import (
 )
 
 type Config struct {
-	Server              string    `json:"server"`
-	DatabasePath        string    `json:"database_path"`
-	TokenPath           string    `json:"token_path"`
-	PlanIntervalSeconds int       `json:"plan_interval_seconds"`
-	AutoConnect         bool      `json:"auto_connect"`
-	BlockStatesPath     string    `json:"block_states_path"`
-	AllowBreaking       bool      `json:"allow_breaking"`
-	AllowBuilding       bool      `json:"allow_building"`
-	AllowHunting        bool      `json:"allow_hunting"`
-	AutoUI              bool      `json:"auto_ui"`
+	Server              string `json:"server"`
+	DatabasePath        string `json:"database_path"`
+	TokenPath           string `json:"token_path"`
+	PlanIntervalSeconds int    `json:"plan_interval_seconds"`
+	AutoConnect         bool   `json:"auto_connect"`
+	BlockStatesPath     string `json:"block_states_path"`
+	AllowBreaking       bool   `json:"allow_breaking"`
+	AllowBuilding       bool   `json:"allow_building"`
+	AllowHunting        bool   `json:"allow_hunting"`
+	AutoUI              bool   `json:"auto_ui"`
 	UIRules             []ui.Rule `json:"ui_rules"`
 
 	ServerPassword string `json:"-"`

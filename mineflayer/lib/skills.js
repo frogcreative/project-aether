@@ -1,0 +1,463 @@
+'use strict';
+
+const { findPlayer, horizontal } = require('./util');
+
+const PREY = new Set(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom']);
+const HOSTILE = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'skeleton', 'stray', 'bogged', 'creeper',
+  'spider', 'cave_spider', 'witch', 'slime', 'phantom', 'pillager', 'vindicator', 'ravager', 'warden', 'blaze',
+  'ghast', 'magma_cube', 'silverfish', 'endermite', 'wither_skeleton', 'evoker', 'vex', 'guardian', 'hoglin',
+  'zoglin', 'piglin_brute', 'breeze', 'creaking']);
+// Worse to stand and hit than to run from.
+const FLEE_ONLY = new Set(['creeper', 'warden']);
+const FOODS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'cooked_rabbit', 'bread',
+  'apple', 'carrot', 'beef', 'porkchop', 'mutton', 'rabbit', 'melon_slice', 'sweet_berries', 'potato', 'chicken'];
+const TIERS = ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden'];
+
+const isLog = (n) => /_(log|stem)$/.test(n) && !/^(mushroom|pumpkin|melon)_/.test(n) && !/^attached_/.test(n);
+const isPlanks = (n) => n.endsWith('_planks');
+const isMaterial = (n) => isPlanks(n) || ['cobblestone', 'dirt', 'cobbled_deepslate', 'stone'].includes(n);
+const named = (...names) => (n) => names.includes(n);
+const RESOURCES = {
+  log: { block: isLog, drop: isLog },
+  stone: { block: named('stone'), drop: named('cobblestone') },
+  dirt: { block: named('dirt', 'grass_block'), drop: named('dirt') },
+  sand: { block: named('sand'), drop: named('sand') },
+  coal: { block: named('coal_ore', 'deepslate_coal_ore'), drop: named('coal') },
+};
+
+class Cancelled extends Error {}
+
+function bestTool(items, suffix) {
+  for (const tier of TIERS) {
+    const found = items.find((i) => i.name === `${tier}_${suffix}`);
+    if (found) return found;
+  }
+  return null;
+}
+
+const toolFor = (block) => {
+  if (isLog(block) || isPlanks(block) || block === 'crafting_table') return 'axe';
+  if (/stone|_ore$|deepslate/.test(block)) return 'pickaxe';
+  if (['dirt', 'grass_block', 'sand', 'gravel'].includes(block)) return 'shovel';
+  return null;
+};
+
+// Block positions around the floor centre, in building order (walls, then roof from the outside in).
+function blueprint(kind) {
+  const r = kind === 'house' ? 2 : 1;
+  const walls = [];
+  const roof = [];
+  for (let y = 0; y < 2; y += 1) {
+    for (let x = -r; x <= r; x += 1) {
+      for (let z = -r; z <= r; z += 1) {
+        const door = kind === 'house' && x === 0 && z === r;
+        if (Math.max(Math.abs(x), Math.abs(z)) === r && !door) walls.push([x, y, z]);
+      }
+    }
+  }
+  for (let x = -r; x <= r; x += 1) for (let z = -r; z <= r; z += 1) roof.push([x, 2, z]);
+  const ring = ([x, , z]) => Math.max(Math.abs(x), Math.abs(z));
+  roof.sort((a, b) => ring(b) - ring(a));
+  return [...walls, ...roof];
+}
+
+function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }) {
+  const items = () => bot.inventory.items();
+  const count = (match) => items().reduce((n, i) => n + (match(i.name) ? i.count : 0), 0);
+  const nameAt = (p) => bot.blockAt(p)?.name ?? '';
+  const isSolid = (p) => bot.blockAt(p)?.boundingBox === 'block';
+  const isOpen = (p) => {
+    const block = bot.blockAt(p);
+    return Boolean(block) && block.boundingBox === 'empty' && !['water', 'lava', 'fire'].includes(block.name);
+  };
+  const feet = () => bot.entity.position.floored();
+  const blockIds = (match) => bot.registry.blocksArray.filter((b) => match(b.name)).map((b) => b.id);
+
+  // One run of one action. Every await is followed by a check, so a cancelled run stops quietly.
+  function session(signal) {
+    const check = () => { if (signal.aborted) throw new Cancelled(); };
+    const sleep = (ms) => new Promise((resolve, reject) => {
+      const done = () => { signal.removeEventListener('abort', stop); resolve(); };
+      const timer = setTimeout(done, ms);
+      const stop = () => { clearTimeout(timer); reject(new Cancelled()); };
+      signal.addEventListener('abort', stop, { once: true });
+    }).then(check);
+
+    async function travel(goal, ms = 60000) {
+      check();
+      let late = false;
+      const timer = setTimeout(() => { late = true; bot.pathfinder.setGoal(null); }, ms);
+      try {
+        await bot.pathfinder.goto(goal);
+      } catch (err) {
+        check();
+        throw new Error(late ? 'jalur terhalang (terlalu lama)' : `tidak ada jalur (${err.message})`);
+      } finally {
+        clearTimeout(timer);
+      }
+      check();
+    }
+
+    // Like travel, but a failure is not the end of the job.
+    const tryTravel = (goal, ms) => travel(goal, ms).then(() => true, (err) => {
+      check();
+      if (err instanceof Cancelled) throw err;
+      return false;
+    });
+
+    let heading = Math.random() * Math.PI * 2;
+    async function wanderStep() {
+      const distance = 8 + Math.random() * 12;
+      const p = bot.entity.position;
+      const x = Math.floor(p.x + Math.cos(heading) * distance);
+      const z = Math.floor(p.z + Math.sin(heading) * distance);
+      const deadly = avoid.some((d) => horizontal(d, { x, z }) < 12);
+      const arrived = !deadly && await tryTravel(new goals.GoalNearXZ(x, z, 1), 12000);
+      heading += arrived ? (Math.random() - 0.5) * Math.PI / 2 : Math.PI / 2 + Math.random() * Math.PI;
+      await sleep(arrived ? 200 : 600);
+    }
+
+    async function equip(item) {
+      if (!item) return;
+      await bot.equip(item, 'hand');
+      check();
+    }
+
+    async function dig(position) {
+      const block = bot.blockAt(position);
+      if (!block || !bot.canDigBlock(block)) throw new Error('blok tidak terjangkau');
+      const tool = toolFor(block.name);
+      if (tool) await equip(bestTool(items(), tool));
+      await bot.dig(block);
+      check();
+    }
+
+    function candidates(resource, skip) {
+      const here = feet();
+      const found = bot.findBlocks({ matching: blockIds(resource.block), maxDistance: 24, count: 96 });
+      const natural = (p) => {
+        for (let y = 0; y <= 6; y += 1) {
+          for (let x = -2; x <= 2; x += 1) {
+            for (let z = -2; z <= 2; z += 1) if (nameAt(p.offset(x, y, z)).endsWith('leaves')) return true;
+          }
+        }
+        return false;
+      };
+      const wet = (p) => [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]
+        .some(([x, y, z]) => ['water', 'lava'].includes(nameAt(p.offset(x, y, z))));
+      return found.find((p) => !skip.has(p.toString())
+        && !(p.x === here.x && p.z === here.z && p.y < here.y)
+        && !wet(p) && !avoid.some((d) => horizontal(d, p) < 8)
+        // Logs without leaves nearby are part of somebody's building.
+        && (resource.block !== isLog || natural(p)));
+    }
+
+    async function gather(kind, amount) {
+      const resource = RESOURCES[kind];
+      if (!resource) throw new Error(`belum bisa mengumpulkan ${kind}`);
+      if (kind === 'stone' && !bestTool(items(), 'pickaxe')) throw new Error('butuh pickaxe untuk batu');
+      const base = count(resource.drop);
+      const skip = new Set();
+      const deadline = Date.now() + 180000;
+      let mined = 0;
+      while (count(resource.drop) - base < amount && mined < amount * 3) {
+        check();
+        const p = candidates(resource, skip);
+        if (!p) {
+          if (Date.now() > deadline) {
+            if (mined) return;
+            throw new Error(`sudah keliling tapi belum ketemu ${kind}`);
+          }
+          await wanderStep();
+          continue;
+        }
+        try {
+          await travel(new goals.GoalNear(p.x, p.y, p.z, 3), 20000);
+          await dig(p);
+          mined += 1;
+          await tryTravel(new goals.GoalNear(p.x, p.y, p.z, 1), 4000);
+          await sleep(500);
+        } catch (err) {
+          check();
+          skip.add(p.toString());
+        }
+      }
+    }
+
+    async function collect() {
+      const drops = Object.values(bot.entities)
+        .filter((e) => e.name === 'item' && horizontal(e.position, bot.entity.position) <= 12);
+      for (const drop of drops.slice(0, 10)) {
+        const p = drop.position;
+        await tryTravel(new goals.GoalNear(p.x, p.y, p.z, 1), 5000);
+      }
+    }
+
+    // Approaches and hits an entity until it is gone.
+    async function attack(entity, ms, minHealth = 0) {
+      const deadline = Date.now() + ms;
+      let chasing = false;
+      while (bot.entities[entity.id] && Date.now() < deadline) {
+        check();
+        if (minHealth && bot.health < minHealth) throw new Error('mundur dari pertarungan');
+        if (bot.entity.position.distanceTo(entity.position) > 3) {
+          if (!chasing) bot.pathfinder.setGoal(new goals.GoalFollow(entity, 2), true);
+          chasing = true;
+        } else {
+          if (chasing) bot.pathfinder.setGoal(null);
+          chasing = false;
+          await equip(bestTool(items(), 'sword') ?? bestTool(items(), 'axe'));
+          await bot.lookAt(entity.position.offset(0, 0.6, 0));
+          check();
+          bot.attack(entity);
+        }
+        await sleep(600);
+      }
+      if (chasing) bot.pathfinder.setGoal(null);
+      if (bot.entities[entity.id]) throw new Error('target tidak kunjung kalah');
+    }
+
+    async function hunt(amount) {
+      const deadline = Date.now() + 120000;
+      let kills = 0;
+      while (kills < amount) {
+        check();
+        if (Date.now() > deadline) throw new Error('berburu terlalu lama');
+        const prey = bot.nearestEntity((e) => PREY.has(e.name) && horizontal(e.position, bot.entity.position) <= 24);
+        if (!prey) {
+          if (kills) return;
+          await wanderStep();
+          continue;
+        }
+        await attack(prey, 30000);
+        kills += 1;
+        await sleep(800);
+        await collect();
+      }
+    }
+
+    async function eat() {
+      const food = FOODS.map((name) => items().find((i) => i.name === name)).find(Boolean);
+      if (!food) throw new Error('tidak ada makanan');
+      await equip(food);
+      await bot.consume();
+      check();
+    }
+
+    async function craftOne(name, table = null) {
+      const id = bot.registry.itemsByName[name]?.id;
+      const recipe = id === undefined ? null : bot.recipesFor(id, null, 1, table)[0];
+      if (!recipe) throw new Error(`bahan kurang atau resep butuh crafting table: ${name}`);
+      await bot.craft(recipe, 1, table ?? undefined);
+      await sleep(300);
+    }
+
+    function tableSpot() {
+      const here = feet();
+      for (let r = 1; r <= 2; r += 1) {
+        for (const [x, z] of [[r, 0], [-r, 0], [0, r], [0, -r]]) {
+          const p = here.offset(x, 0, z);
+          if (isOpen(p) && isSolid(p.offset(0, -1, 0))) return p;
+        }
+      }
+      return null;
+    }
+
+    async function place(against, face) {
+      await bot.placeBlock(bot.blockAt(against), face);
+      check();
+    }
+
+    async function ensureTable() {
+      let table = bot.findBlock({ matching: blockIds(named('crafting_table')), maxDistance: 16 });
+      if (table) {
+        await travel(new goals.GoalNear(table.position.x, table.position.y, table.position.z, 2), 20000);
+        return table;
+      }
+      await ensure('crafting_table', 1);
+      const spot = tableSpot();
+      if (!spot) throw new Error('tidak ada tempat untuk crafting table');
+      await equip(items().find((i) => i.name === 'crafting_table'));
+      await place(spot.offset(0, -1, 0), new Vec3(0, 1, 0));
+      table = bot.blockAt(spot);
+      return table;
+    }
+
+    // Makes sure at least "want" of an item is carried, crafting the ingredients first.
+    async function ensure(name, want) {
+      const have = () => count(name === 'planks' ? isPlanks : named(name));
+      for (let rounds = 0; have() < want; rounds += 1) {
+        check();
+        if (rounds > 32) throw new Error(`gagal membuat ${name}`);
+        if (name === 'planks') {
+          const wood = items().find((i) => isLog(i.name));
+          if (!wood) throw new Error('bahan kurang: butuh log');
+          await craftOne(wood.name.replace(/^stripped_/, '').replace(/_(log|stem)$/, '_planks'));
+        } else if (name === 'stick' || name === 'crafting_table') {
+          await ensure('planks', name === 'stick' ? 2 : 4);
+          await craftOne(name);
+        } else if (['wooden_pickaxe', 'wooden_sword', 'stone_pickaxe'].includes(name)) {
+          const table = await ensureTable();
+          await ensure('stick', name === 'wooden_sword' ? 1 : 2);
+          if (name === 'stone_pickaxe') {
+            if (count(named('cobblestone')) < 3) throw new Error('bahan kurang: butuh 3 cobblestone');
+          } else {
+            await ensure('planks', name === 'wooden_sword' ? 2 : 3);
+          }
+          await craftOne(name, table);
+        } else {
+          const id = bot.registry.itemsByName[name]?.id;
+          const small = id !== undefined && bot.recipesFor(id, null, 1, null).length > 0;
+          await craftOne(name, small ? null : await ensureTable());
+        }
+      }
+    }
+
+    async function craft(target, amount) {
+      const name = target.replace(/^minecraft:/, '');
+      const have = count(name === 'planks' ? isPlanks : named(name));
+      await ensure(name, have + amount);
+    }
+
+    async function build(kind) {
+      const home = memory.location('home');
+      let anchor = null;
+      let need = blueprint(kind).length;
+      if (home && home.note === kind && home.dim === dimension() && horizontal(home, bot.entity.position) < 3) {
+        anchor = new Vec3(Math.floor(home.x), Math.floor(home.y), Math.floor(home.z)); // repair it
+        need = 2;
+      }
+      const material = () => count(isMaterial);
+      const logs = Math.ceil((need - material()) / 4) - count(isLog);
+      if (logs > 0) await gather('log', logs);
+      while (material() < need && count(isLog) > 0) await ensure('planks', count(isPlanks) + 4);
+
+      if (!anchor) {
+        const r = kind === 'house' ? 2 : 1;
+        const here = feet();
+        const spots = [];
+        for (let x = -8; x <= 8; x += 1) {
+          for (let z = -8; z <= 8; z += 1) for (let y = -2; y <= 2; y += 1) spots.push(here.offset(x, y, z));
+        }
+        spots.sort((a, b) => horizontal(a, here) - horizontal(b, here));
+        anchor = spots.find((s) => {
+          for (let x = -r; x <= r; x += 1) {
+            for (let z = -r; z <= r; z += 1) {
+              if (!isSolid(s.offset(x, -1, z))) return false;
+              for (let y = 0; y <= 2; y += 1) if (!isOpen(s.offset(x, y, z))) return false;
+            }
+          }
+          return true;
+        });
+        if (!anchor) throw new Error('tidak ada lahan datar untuk membangun');
+      }
+      await travel(new goals.GoalBlock(anchor.x, anchor.y, anchor.z), 30000);
+
+      const todo = blueprint(kind).map(([x, y, z]) => anchor.offset(x, y, z));
+      const sides = [[0, -1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0], [0, 1, 0]];
+      let skipped = 0;
+      let failed = 0;
+      while (todo.length) {
+        check();
+        const p = todo.shift();
+        if (isSolid(p)) continue;
+        const side = sides.find(([x, y, z]) => isSolid(p.offset(x, y, z)));
+        if (!side) {
+          if ((skipped += 1) > 200) throw new Error('blok tidak punya tumpuan');
+          todo.push(p);
+          continue;
+        }
+        const block = items().filter((i) => isMaterial(i.name)).sort((a, b) => b.count - a.count)[0];
+        if (!block) throw new Error('bahan bangunan habis');
+        await equip(block);
+        try {
+          await place(p.offset(...side), new Vec3(-side[0] || 0, -side[1] || 0, -side[2] || 0));
+        } catch (err) {
+          check();
+          if ((failed += 1) > 5) throw new Error('server menolak penempatan blok');
+          todo.push(p);
+        }
+      }
+      memory.saveLocation('home', dimension(), anchor.offset(0.5, 0, 0.5), kind);
+    }
+
+    async function openShelter() {
+      const home = memory.location('home');
+      if (!home) throw new Error('belum punya shelter');
+      const floor = new Vec3(Math.floor(home.x), Math.floor(home.y), Math.floor(home.z));
+      for (const p of [floor.offset(0, 1, 1), floor.offset(0, 0, 1)]) if (isSolid(p)) await dig(p);
+    }
+
+    async function follow(name) {
+      const deadline = Date.now() + 120000;
+      let chasing = null;
+      let seen = null;
+      let lostAt = 0;
+      while (Date.now() < deadline) {
+        check();
+        const target = findPlayer(bot, name)?.entity;
+        if (target) {
+          lostAt = 0;
+          seen = target.position.clone();
+          if (chasing !== target) {
+            chasing = target;
+            bot.pathfinder.setGoal(new goals.GoalFollow(target, 2), true);
+          }
+        } else {
+          lostAt ||= Date.now();
+          if (Date.now() - lostAt > 15000) throw new Error(`pemain ${name} tidak terlihat`);
+          if (chasing) {
+            chasing = null;
+            bot.pathfinder.setGoal(seen ? new goals.GoalNear(seen.x, seen.y, seen.z, 2) : null);
+          }
+        }
+        await sleep(500);
+      }
+      bot.pathfinder.setGoal(null);
+    }
+
+    return {
+      walk_to: (a) => travel(new goals.GoalNearXZ(Math.floor(a.x), Math.floor(a.z), 1), 300000),
+      explore: async () => {
+        const end = Date.now() + 60000;
+        while (Date.now() < end) await wanderStep();
+      },
+      follow_player: (a) => follow(a.target),
+      go_to_location: async (a) => {
+        const l = memory.location(a.target);
+        if (!l || l.dim !== dimension()) throw new Error('lokasi tidak dikenal di dimensi ini');
+        await travel(new goals.GoalBlock(Math.floor(l.x), Math.floor(l.y), Math.floor(l.z)), 180000);
+      },
+      save_location: (a, intent) => memory.saveLocation(a.target.slice(0, 40), dimension(), bot.entity.position, intent.reason),
+      look_at: async (a) => {
+        const target = findPlayer(bot, a.target)?.entity;
+        if (target) await bot.lookAt(target.position.offset(0, 1.6, 0));
+      },
+      wait: () => sleep(5000),
+      gather: (a) => { permit(allow.break, 'menambang'); return gather(a.target, a.count); },
+      collect,
+      hunt: (a) => { permit(allow.hunt, 'berburu'); return hunt(a.count); },
+      eat,
+      craft: (a) => craft(a.target, a.count),
+      build: (a) => { permit(allow.build && allow.break, 'membangun'); return build(a.target); },
+      open_shelter: () => { permit(allow.break, 'menambang'); return openShelter(); },
+      attack: (a) => (bot.entities[a.entity.id] ? attack(a.entity, 30000, 8) : null),
+    };
+  }
+
+  function permit(ok, what) {
+    if (!ok) throw new Error(`${what} tidak diizinkan di .env`);
+  }
+
+  return {
+    async run(action, intent, signal) {
+      const actions = session(signal);
+      if (!actions[action.type]) throw new Error(`kemampuan belum tersedia: ${action.type}`);
+      log.info(`Aksi: ${action.type}${action.target ? ` ${action.target}` : ''}`);
+      await actions[action.type](action, intent);
+      if (signal.aborted) throw new Cancelled();
+    },
+  };
+}
+
+module.exports = { createSkills, Cancelled, bestTool, isLog, blueprint, HOSTILE, FLEE_ONLY, FOODS };

@@ -1,16 +1,32 @@
-# Project Aether 0.6.3 (Mineflayer)
+# Project Aether 0.7.0 (Mineflayer)
 
-Tahap 1: connect, login AuthMe, `/walk`, `follow me`, stop, dan koordinat. Chat AI, kill aura,
-kerja (kayu, crafting, rumah), dan memori belum dipindahkan dari versi Go.
+Semua fitur utama versi Go sudah dipindahkan ke sini. Butuh Node.js 22.13 atau lebih baru.
 
-Butuh Node.js 22 atau lebih baru. Bot masuk ke port **Java** dengan akun offline.
-
-    cp .env.example .env    # isi AUTH_PASSWORD
+    cp .env.example .env    # isi MC_HOST, MC_PORT, AUTH_PASSWORD, GROQ_*
     npm install
     npm test
     npm start
 
-Jika muncul error versi protokol tidak didukung, pasang ViaVersion dan ViaBackwards di server,
-lalu isi `MC_VERSION=26.1`.
+## Fitur
 
-Belum diuji terhadap server.
+- Login otomatis: `/register <pw> <pw>` lalu `/login <pw>`. Jika server membalas bahwa `/register`
+  hanya butuh satu password, bot mengulang dengan format itu.
+- Monitor login: title, action bar, boss bar, menu, resource pack, permintaan server, alasan kick.
+- Chat: koordinat, ikut, stop dijawab langsung. Sisanya dijawab Groq.
+- Otonom (prioritas dari atas): bertahan/kabur, buka shelter, makan, pulang/bangun shelter saat
+  malam, berburu, bikin pickaxe, ambil barang, bangun rumah, pedang, pickaxe batu, sapa, rencana AI,
+  jalan-jalan.
+- Kill aura untuk mob hostile (bukan pemain, hewan, villager, creeper, warden).
+- Memori SQLite di `data/aether.db`: percakapan, pengalaman, lokasi, kematian, sifat.
+
+## Perintah terminal
+
+    /help /status /connect /disconnect /chat <pesan> /goals /memory /inventory /errors
+    /walk <x> <y> <z>   /follow <nama>   /pos   /stop (jeda AI)   /resume
+    /monitor   /gui   /click <slot>   /close   /exit
+
+## Belum ada
+
+Dialog server (hanya ditampilkan), captcha, smelting, bertani, memancing, peti, armor, pintu, tidur.
+
+Lulus tes dengan bot tiruan, belum diuji dengan Mineflayer asli di server.

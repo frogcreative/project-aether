@@ -29,6 +29,13 @@ function parseChat(line, names) {
   return null;
 }
 
+// parseWhisper reads the private message formats of vanilla and common plugins.
+function parseWhisper(line) {
+  const match = line.match(/^(\S+) (?:whispers to you|membisikimu|berbisik kepadamu): (.*)$/i)
+    ?? line.match(/^\[(\S+) -> (?:me|saya|you|aku)\] (.*)$/i);
+  return match ? { name: match[1], message: match[2] } : null;
+}
+
 // parseWalk accepts "x z" or "x y z". Height is left to the path finder.
 function parseWalk(args) {
   const numbers = args.map((a) => Number(a.replace(/,$/, '')));
@@ -36,4 +43,4 @@ function parseWalk(args) {
   return { x: Math.floor(numbers[0]), z: Math.floor(numbers.at(-1)) };
 }
 
-module.exports = { quickCommand, parseChat, parseWalk };
+module.exports = { quickCommand, parseChat, parseWhisper, parseWalk };

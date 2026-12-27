@@ -1,4 +1,4 @@
-# Project Aether 0.6.3
+# Project Aether 0.7.0
 
 Bot pemain Minecraft Bedrock: Go, Gophertunnel v1.64.1 (Bedrock 26.70), Groq, SQLite.
 Target server: **PaperMC + Geyser**.
@@ -9,6 +9,9 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
 
 ## Riwayat versi
 
+- **0.7.0**: fitur versi Go dipindahkan ke `mineflayer/` (AI Groq, memori, perilaku otonom, skill,
+  kill aura, menu server), ditambah monitor login. `/register` kembali dua password. Lihat
+  `mineflayer/README.md`.
 - **0.6.3**: perintah chat tetap terbaca jika server tidak menampilkan nama pengirim.
 - **0.6.2**: `/register` dikirim dengan satu password, sesuai format server.
 - **0.6.1**: bot Mineflayer otomatis mengirim `/register` lalu `/login` setiap kali masuk server.

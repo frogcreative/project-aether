@@ -75,7 +75,10 @@ func (c *Chain) Step(e *Env) (bool, error) {
 	return false, err
 }
 
-var ErrNoPath = errors.New("tidak ada jalur")
+var (
+	ErrNoPath  = errors.New("tidak ada jalur")
+	ErrBlocked = errors.New("jalur terhalang")
+)
 
 // Surroundings lists the blocks around a player, for diagnosing path failures.
 func Surroundings(w *world.State, eye world.Vec3) string {
@@ -147,7 +150,7 @@ func (m *mover) to(e *Env, goal func(world.Pos) bool, target world.Vec3) (bool, 
 			m.best, m.fails = dist, 0
 		} else if m.fails++; m.fails > 4 {
 			*m = mover{}
-			return false, errors.New("jalur terhalang")
+			return false, ErrBlocked
 		}
 	}
 	return false, nil

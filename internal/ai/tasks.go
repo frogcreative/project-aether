@@ -45,10 +45,14 @@ func (b *Brain) abort(status, note string) {
 func (b *Brain) fail(err error) {
 	goal := b.current.intent.Goal
 	b.Log.Error("tujuan %s gagal: %v", goal, err)
-	if errors.Is(err, skills.ErrNoPath) {
-		b.Log.Error("diagnosa jalur: %s", skills.Surroundings(b.World, b.World.Position()))
+	if errors.Is(err, skills.ErrNoPath) || errors.Is(err, skills.ErrBlocked) {
+		b.Log.Error("diagnosa jalur: server menarik bot %d kali; %s", b.current.corrected,
+			skills.Surroundings(b.World, b.World.Position()))
 	}
 	b.blocked[goal] = time.Now().Add(2 * time.Minute)
+	if goal == "defend" || goal == "flee_danger" {
+		b.dangerUntil = time.Now().Add(15 * time.Second)
+	}
 	if from := b.current.intent.from; from != "" {
 		b.say(from, "Maaf, aku gak bisa lanjut: "+err.Error())
 	}
@@ -234,19 +238,18 @@ func (b *Brain) decide(now time.Time, snap world.Snapshot) {
 	root()
 }
 
-// defend fights a lone weak threat when armed and healthy, otherwise flees.
+// defend fights a nearby threat while healthy, otherwise flees.
 func (b *Brain) defend(snap world.Snapshot) bool {
-	if snap.GameMode == 1 || b.current != nil && b.current.intent.Priority >= 100 {
+	if snap.GameMode == 1 || time.Now().Before(b.dangerUntil) || b.current != nil && b.current.intent.Priority >= 100 {
 		return false
 	}
 	limit := float32(5 + b.Persona.Traits().Caution*5)
-	armed := skills.BestTool(b.act.Slots(), "_sword") != ""
 	for _, e := range snap.Entities {
 		d := snap.Position.HorizontalDistance(e.Position)
 		if !e.IsHostile() || d > limit || math.Abs(float64(e.Position.Y-snap.Position.Y)) > 4 {
 			continue
 		}
-		if armed && snap.Health > 12 && e.Type != "minecraft:creeper" && e.Type != "minecraft:warden" {
+		if snap.Health > 10 && !fleeOnly(e.Type) {
 			return b.begin(Intent{Goal: "defend", Reason: "diserang " + e.Type, Priority: 100,
 				Actions: []Action{{Type: "attack", entity: e.RuntimeID}}})
 		}

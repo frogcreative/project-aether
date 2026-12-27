@@ -19,6 +19,8 @@ var hostile = map[string]bool{
 	"stray": true, "bogged": true, "creeper": true, "spider": true, "cave_spider": true,
 	"witch": true, "slime": true, "phantom": true, "pillager": true, "vindicator": true,
 	"ravager": true, "warden": true, "blaze": true, "ghast": true, "magma_cube": true,
+	"silverfish": true, "endermite": true, "wither_skeleton": true, "evocation_illager": true,
+	"vex": true, "guardian": true, "hoglin": true, "zoglin": true, "piglin_brute": true, "breeze": true,
 }
 
 func (e Entity) IsHostile() bool { return hostile[strings.TrimPrefix(e.Type, "minecraft:")] }

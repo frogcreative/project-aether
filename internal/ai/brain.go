@@ -54,11 +54,12 @@ const (
 )
 
 type task struct {
-	id      int64
-	intent  Intent
-	step    int
-	started time.Time
-	skill   skills.Skill
+	corrected int // times the server moved the bot back
+	id        int64
+	intent    Intent
+	step      int
+	started   time.Time
+	skill     skills.Skill
 }
 
 // Permissions limit what the bot may do to the shared world.
@@ -109,26 +110,28 @@ type Brain struct {
 	jobs      chan llmJob
 	ticks     uint64
 	posRev    uint64
-	hold      int // ticks to stand still after the server moved us
+	hold      int       // ticks to stand still after the server moved us
 	readyAt   time.Time // join screens may appear before this
 
 	greeted   map[string]bool
 	lastReply map[string]time.Time
 	lastPlan  time.Time
 
+	dangerUntil time.Time // no new flee or chase right after one failed
+	auraWait    int
 	strollUntil time.Time // walk around before starting work
 	restUntil   time.Time
 	listenUntil time.Time
 	speaker     string
 	lastSaid    string
-	blocked   map[string]time.Time // goals that failed recently
-	avoid     []world.Vec3
-	lastAsk   time.Time
-	lastInv   map[string]int // inventory while last alive
-	lastPos   world.Vec3
-	death     *memory.Death
-	cause     string // DeathInfo may arrive before health reaches zero
-	causeAt   time.Time
+	blocked     map[string]time.Time // goals that failed recently
+	avoid       []world.Vec3
+	lastAsk     time.Time
+	lastInv     map[string]int // inventory while last alive
+	lastPos     world.Vec3
+	death       *memory.Death
+	cause       string // DeathInfo may arrive before health reaches zero
+	causeAt     time.Time
 }
 
 func (b *Brain) SetPaused(p bool) {
@@ -185,6 +188,7 @@ func (b *Brain) start(ctx context.Context, act Actuator) {
 	b.lastPlan = time.Now()
 	b.strollUntil = time.Now().Add(25 * time.Second)
 	b.restUntil, b.listenUntil, b.speaker, b.lastSaid = time.Time{}, time.Time{}, "", ""
+	b.dangerUntil, b.auraWait = time.Time{}, 0
 	b.jobs = make(chan llmJob, 4)
 	b.blocked = map[string]time.Time{}
 	b.avoid = nil
@@ -281,6 +285,9 @@ func (b *Brain) tick(now time.Time) error {
 	// Geyser accepts a teleport only when the reported position matches within 0.1 block.
 	if snap.PosRev != b.posRev {
 		b.posRev, b.hold = snap.PosRev, 5
+		if b.current != nil {
+			b.current.corrected++
+		}
 		b.walker.Stop()
 	}
 	in := navigation.Input{Position: snap.Position, Yaw: snap.Yaw, Pitch: snap.Pitch, Tick: b.ticks}
@@ -294,6 +301,9 @@ func (b *Brain) tick(now time.Time) error {
 			}
 		} else if b.current != nil {
 			b.run(snap, &in)
+		}
+		if !b.isPaused() {
+			b.aura(snap, &in)
 		}
 		if !in.Moving && snap.GameMode != 1 && b.World.HasBlocks() {
 			navigation.Gravity(b.World, &in)

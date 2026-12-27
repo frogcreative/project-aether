@@ -180,4 +180,3 @@ func (c *client) CraftStatus() (bool, error) {
 	}
 	return false, nil
 }
-

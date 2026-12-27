@@ -1,4 +1,4 @@
-# Project Aether 0.5.7
+# Project Aether 0.5.9
 
 Bot pemain Minecraft Bedrock: Go, Gophertunnel v1.64.1 (Bedrock 26.70), Groq, SQLite.
 Target server: **PaperMC + Geyser**.
@@ -9,6 +9,11 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
 
 ## Riwayat versi
 
+- **0.5.9**: "jalur terhalang" sekarang disertai diagnosa: berapa kali server menarik bot kembali dan
+  blok di sekitarnya.
+- **0.5.8**: kill aura untuk mob hostile dalam jarak 3 blok (pemain, hewan, villager, creeper, dan
+  warden tidak dipukul). Selama HP di atas 10 bot melawan, selain itu kabur. Jika kabur atau mengejar
+  gagal, baru dicoba lagi setelah 15 detik.
 - **0.5.7**: custom block dari server ikut dimasukkan ke palet, supaya nomor blok tidak bergeser.
   Saat connect muncul baris `Palet blok: ...`, dan diagnosa jalur menampilkan nomor blok mentah.
 - **0.5.6**: perintah terminal `/walk <x> <y> <z>` atau `/walk <x> <z>`. Tinggi (Y) tidak dipaksakan:
@@ -27,7 +32,7 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
   sambil berkeliling.
 - **0.5.0**: versi awal.
 
-Perubahan 0.5.7 belum dikompilasi atau diuji di server.
+Perubahan 0.5.9 belum dikompilasi atau diuji di server.
 
 ## Perintah chat cepat
 

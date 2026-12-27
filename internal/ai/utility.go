@@ -3,14 +3,14 @@ package ai
 import "github.com/frogcreative/project-aether/internal/personality"
 
 type Situation struct {
-	Night, Blocks, CanBuild, CanHunt          bool
-	HasHome, HasHouse, HasCamp, AtHome        bool
-	ShelterClosed, ShelterOpen                bool
-	Hunger                                    float32
-	HungerKnown, HasFood, CanAskFood, Drops   bool
-	HasPickaxe, HasStone, HasSword            bool
-	UngreetedNear, PlanDue, ExploreDue        bool
-	Blocked                                   map[string]bool
+	Night, Blocks, CanBuild, CanHunt        bool
+	HasHome, HasHouse, HasCamp, AtHome      bool
+	ShelterClosed, ShelterOpen              bool
+	Hunger                                  float32
+	HungerKnown, HasFood, CanAskFood, Drops bool
+	HasPickaxe, HasStone, HasSword          bool
+	UngreetedNear, PlanDue, ExploreDue      bool
+	Blocked                                 map[string]bool
 }
 
 const (

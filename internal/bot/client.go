@@ -49,8 +49,8 @@ type client struct {
 	menuQueued bool
 	menuTitle  string
 
-	chunks     int // reader goroutine only
-	chunkWarn  bool
+	chunks    int // reader goroutine only
+	chunkWarn bool
 }
 
 type window struct {
@@ -241,8 +241,8 @@ func (c *client) openInventoryLocked() error {
 	}
 	c.openSent = time.Now()
 	return c.conn.WritePacket(&packet.Interact{
-		ActionType:              packet.InteractActionOpenInventory,
-		TargetEntityRuntimeID:   c.world.RuntimeID(),
+		ActionType:            packet.InteractActionOpenInventory,
+		TargetEntityRuntimeID: c.world.RuntimeID(),
 	})
 }
 

@@ -119,7 +119,8 @@ type Brain struct {
 
 	dangerUntil time.Time // no new flee or chase right after one failed
 	auraWait    int
-	strollUntil time.Time // walk around before starting work
+	sent        world.Vec3 // last position reported to the server
+	strollUntil time.Time  // walk around before starting work
 	restUntil   time.Time
 	listenUntil time.Time
 	speaker     string
@@ -287,6 +288,11 @@ func (b *Brain) tick(now time.Time) error {
 		b.posRev, b.hold = snap.PosRev, 5
 		if b.current != nil {
 			b.current.corrected++
+			// The first few pull backs of a task show what the server rejects.
+			if b.current.corrected <= 3 {
+				b.Log.Error("koreksi server: bot lapor %.3f %.3f %.3f, ditarik ke %.3f %.3f %.3f",
+					b.sent.X, b.sent.Y, b.sent.Z, snap.Position.X, snap.Position.Y, snap.Position.Z)
+			}
 		}
 		b.walker.Stop()
 	}
@@ -313,6 +319,7 @@ func (b *Brain) tick(now time.Time) error {
 	if !b.World.Commit(in.Position, in.Yaw, in.Pitch, snap.PosRev) {
 		return nil // report the server's position on the next tick
 	}
+	b.sent = in.Position
 	return b.act.SendInput(in)
 }
 

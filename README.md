@@ -1,4 +1,4 @@
-# Project Aether 0.5.9
+# Project Aether 0.6.0
 
 Bot pemain Minecraft Bedrock: Go, Gophertunnel v1.64.1 (Bedrock 26.70), Groq, SQLite.
 Target server: **PaperMC + Geyser**.
@@ -9,6 +9,9 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
 
 ## Riwayat versi
 
+- **0.6.0**: bot baru berbasis Mineflayer di folder `mineflayer/` (tahap 1). Versi Go tetap ada
+  sebagai cadangan.
+- **0.5.10**: saat server menarik bot, posisi yang dilaporkan bot dan posisi dari server ikut dicatat.
 - **0.5.9**: "jalur terhalang" sekarang disertai diagnosa: berapa kali server menarik bot kembali dan
   blok di sekitarnya.
 - **0.5.8**: kill aura untuk mob hostile dalam jarak 3 blok (pemain, hewan, villager, creeper, dan
@@ -32,7 +35,7 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
   sambil berkeliling.
 - **0.5.0**: versi awal.
 
-Perubahan 0.5.9 belum dikompilasi atau diuji di server.
+Perubahan 0.5.10 belum dikompilasi atau diuji di server.
 
 ## Perintah chat cepat
 

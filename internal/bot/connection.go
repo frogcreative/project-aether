@@ -195,18 +195,17 @@ func (m *Manager) session(ctx context.Context) error {
 	}
 	m.World.SetItemNames(names)
 	if len(m.States) > 0 {
-		palette := world.NewPalette(m.States, gd.UseBlockNetworkIDHashes)
-		m.World.SetPalette(palette)
-		// Geyser always lists vanilla data driven blocks here; only unknown names shift IDs.
-		unknown := 0
+		custom := make([]world.CustomBlock, 0, len(gd.CustomBlocks))
 		for _, b := range gd.CustomBlocks {
-			if !palette.Has(b.Name) {
-				unknown++
-			}
+			custom = append(custom, world.CustomBlock{Name: b.Name, States: world.StateCount(b.Properties)})
 		}
-		if !gd.UseBlockNetworkIDHashes && unknown > 0 {
-			m.Log.Error("%d custom block tidak ada di palet; nama blok bisa salah", unknown)
+		states := m.States
+		if !gd.UseBlockNetworkIDHashes {
+			states = world.WithCustom(states, custom)
 		}
+		m.World.SetPalette(world.NewPalette(states, gd.UseBlockNetworkIDHashes))
+		m.Log.Info("Palet blok: %d state (%d tambahan server), hashed=%t, custom block=%d",
+			len(states), len(states)-len(m.States), gd.UseBlockNetworkIDHashes, len(custom))
 	}
 
 	c := newClient(conn, m.World, m.Log, names)

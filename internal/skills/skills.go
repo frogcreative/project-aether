@@ -88,9 +88,13 @@ func Surroundings(w *world.State, eye world.Vec3) string {
 	}{{"sini", 0, 0}, {"+x", 1, 0}, {"-x", -1, 0}, {"+z", 0, 1}, {"-z", 0, -1}} {
 		names := make([]string, 0, 4)
 		for y := -1; y <= 2; y++ {
-			n := strings.TrimPrefix(w.Name(f.Add(d.x, y, d.z)), "minecraft:")
+			p := f.Add(d.x, y, d.z)
+			n := strings.TrimPrefix(w.Name(p), "minecraft:")
 			if n == "" {
 				n = "?"
+			}
+			if id, ok := w.RuntimeIDAt(p); ok {
+				n = fmt.Sprintf("%s#%d", n, id)
 			}
 			names = append(names, n)
 		}

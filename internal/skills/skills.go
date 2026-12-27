@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/frogcreative/project-aether/internal/crafting"
@@ -153,32 +154,101 @@ func (w *Walk) Step(e *Env) (bool, error) {
 	return w.mv.to(e, near(w.Target, r), w.Target)
 }
 
-// Follow keeps near a player for two minutes.
+// PlainName ignores the Floodgate prefix and space replacement on Java server names.
+func PlainName(s string) string {
+	s = strings.TrimLeft(strings.TrimSpace(s), ".*")
+	return strings.ReplaceAll(strings.ToLower(s), "_", " ")
+}
+
+// FindPlayer matches a chat name against visible players, allowing a rank shown beside the name.
+func FindPlayer(list []world.Entity, name string) (world.Entity, bool) {
+	want := PlainName(name)
+	var loose []world.Entity
+	for _, en := range list {
+		if !en.IsPlayer() || en.Name == "" {
+			continue
+		}
+		have := PlainName(en.Name)
+		if have == want {
+			return en, true
+		}
+		if slices.Contains(strings.Fields(have), want) {
+			loose = append(loose, en)
+		}
+	}
+	if len(loose) == 1 {
+		return loose[0], true
+	}
+	return world.Entity{}, false
+}
+
+func playerNames(list []world.Entity) string {
+	var names []string
+	for _, en := range list {
+		if en.IsPlayer() && en.Name != "" {
+			names = append(names, en.Name)
+		}
+	}
+	if len(names) == 0 {
+		return "tidak ada"
+	}
+	return strings.Join(names, ", ")
+}
+
+const (
+	followTicks = 2400 // two minutes
+	lostLimit   = 300  // fifteen seconds without seeing the player
+)
+
+// Follow keeps near a player, heading to the last seen spot when they drop out of view.
 type Follow struct {
 	Player string
-	ticks  int
-	mv     mover
+
+	ticks, lost, fails, pause int
+	seen                      *world.Vec3
+	mv                        mover
 }
 
 func (f *Follow) Step(e *Env) (bool, error) {
-	if f.ticks++; f.ticks > 2400 {
+	if f.ticks++; f.ticks > followTicks {
 		return true, nil
 	}
-	for _, en := range e.Snap.Entities {
-		if !en.IsPlayer() || !strings.EqualFold(en.Name, f.Player) {
-			continue
-		}
-		if e.In.Position.HorizontalDistance(en.Position) <= 3 {
+	var target world.Vec3
+	if en, ok := FindPlayer(e.Snap.Entities, f.Player); ok {
+		target, f.lost = en.Position, 0
+		last := target
+		f.seen = &last
+		if e.In.Position.HorizontalDistance(target) <= 3 {
 			e.Nav.Stop()
-			f.mv = mover{}
-			e.In.LookAt(en.Position)
+			f.mv, f.fails = mover{}, 0
+			e.In.LookAt(target)
 			return false, nil
 		}
-		if f.ticks%20 == 0 {
-			f.mv.planned = false // the player has moved
+	} else {
+		if f.lost++; f.lost > lostLimit {
+			return false, fmt.Errorf("pemain %s tidak terlihat (yang terlihat: %s)", f.Player, playerNames(e.Snap.Entities))
 		}
-		_, err := f.mv.to(e, near(en.Position, 2.5), en.Position)
-		return false, err
+		if f.seen == nil || e.In.Position.HorizontalDistance(*f.seen) <= 2 {
+			e.Nav.Stop()
+			return false, nil
+		}
+		target = *f.seen
 	}
-	return false, fmt.Errorf("pemain %s tidak terlihat", f.Player)
+	if f.pause > 0 {
+		f.pause--
+		return false, nil
+	}
+	if f.ticks%20 == 0 {
+		f.mv = mover{} // the player has moved
+	}
+	planning := !f.mv.planned
+	if _, err := f.mv.to(e, near(target, 2.5), target); err != nil {
+		f.mv, f.pause = mover{}, 20
+		if f.fails++; f.fails > 10 {
+			return false, err
+		}
+	} else if planning {
+		f.fails = 0
+	}
+	return false, nil
 }

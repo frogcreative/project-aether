@@ -65,6 +65,7 @@ type Hunt struct {
 	total  int
 	st     striker
 	loot   *Collect
+	search Wander
 }
 
 func (h *Hunt) Step(e *Env) (bool, error) {
@@ -96,7 +97,7 @@ func (h *Hunt) Step(e *Env) (bool, error) {
 	if h.kills > 0 {
 		return true, nil
 	}
-	return false, errors.New("tidak ada hewan buruan di sekitar")
+	return h.search.Step(e)
 }
 
 // Fight attacks one hostile until it is gone, and gives up when badly hurt.

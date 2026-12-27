@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -47,6 +46,9 @@ func (b *Brain) fail(err error) {
 	goal := b.current.intent.Goal
 	b.Log.Error("tujuan %s gagal: %v", goal, err)
 	b.blocked[goal] = time.Now().Add(2 * time.Minute)
+	if from := b.current.intent.from; from != "" {
+		b.say(from, "Maaf, aku gak bisa lanjut: "+err.Error())
+	}
 	b.abort("failed", err.Error())
 }
 
@@ -105,28 +107,6 @@ func (b *Brain) record(a Action, pos world.Vec3) {
 	}
 }
 
-// explorePoint picks a destination away from places where the bot has died.
-func (b *Brain) explorePoint(snap world.Snapshot) world.Vec3 {
-	p := snap.Position
-	for try := 0; try < 8; try++ {
-		angle := rand.Float64() * 2 * math.Pi
-		dist := 12 + rand.Float64()*16
-		p = world.Vec3{
-			X: snap.Position.X + float32(math.Cos(angle)*dist),
-			Y: snap.Position.Y,
-			Z: snap.Position.Z + float32(math.Sin(angle)*dist),
-		}
-		safe := true
-		for _, d := range b.avoid {
-			safe = safe && p.HorizontalDistance(d) >= 12
-		}
-		if safe {
-			return p
-		}
-	}
-	return snap.Position
-}
-
 func (b *Brain) skillFor(a Action, reason string, snap world.Snapshot) (skills.Skill, error) {
 	needs := func(ok bool, what string) error {
 		if !ok {
@@ -141,7 +121,7 @@ func (b *Brain) skillFor(a Action, reason string, snap world.Snapshot) (skills.S
 	case "walk_to":
 		return &skills.Walk{Target: world.Vec3{X: *a.X, Y: snap.Position.Y, Z: *a.Z}}, nil
 	case "explore":
-		return &skills.Walk{Target: b.explorePoint(snap)}, nil
+		return &skills.Wander{Ticks: 1200}, nil
 	case "follow_player":
 		return &skills.Follow{Player: a.Target}, nil
 	case "go_to_location":
@@ -162,10 +142,8 @@ func (b *Brain) skillFor(a Action, reason string, snap world.Snapshot) (skills.S
 		}), nil
 	case "look_at":
 		return skills.Func(func(e *skills.Env) (bool, error) {
-			for _, en := range e.Snap.Entities {
-				if en.Name == a.Target {
-					e.In.LookAt(en.Position)
-				}
+			if en, ok := skills.FindPlayer(e.Snap.Entities, a.Target); ok {
+				e.In.LookAt(en.Position)
 			}
 			return true, nil
 		}), nil
@@ -306,7 +284,7 @@ func (b *Brain) situation(now time.Time, snap world.Snapshot) (Situation, world.
 		HasStone:    has("stone_pickaxe") || has("iron_pickaxe") || has("diamond_pickaxe") || has("netherite_pickaxe"),
 		HasSword:    skills.BestTool(slots, "_sword") != "",
 		PlanDue:     b.LLM != nil && b.PlanEvery > 0 && now.Sub(b.lastPlan) > b.PlanEvery,
-		ExploreDue:  now.Sub(b.lastWalk) > 30*time.Second,
+		ExploreDue:  !snap.Night() || !(ok && (home.Note == skills.House || home.Note == skills.Shelter)),
 		Blocked:     map[string]bool{},
 	}
 	if s.AtHome && home.Note == skills.Shelter && blocks {
@@ -330,6 +308,15 @@ func (b *Brain) situation(now time.Time, snap world.Snapshot) (Situation, world.
 func (b *Brain) routine(now time.Time, snap world.Snapshot) {
 	s, near := b.situation(now, snap)
 	choice, priority := Choose(s, b.Persona.Traits())
+	switch choice {
+	case OptPickaxe, OptHouse, OptSword, OptStoneTools:
+		if now.Before(b.strollUntil) {
+			choice = OptExplore
+		}
+	}
+	if choice == OptExplore {
+		priority = idlePriority
+	}
 
 	switch choice { // chat does not interrupt the current task
 	case OptAskFood:
@@ -349,16 +336,14 @@ func (b *Brain) routine(now time.Time, snap world.Snapshot) {
 		b.check(b.Memory.SeePlayer(b.ctx, near.Name, "", 0))
 		return
 	}
-	if choice == OptIdle || b.current != nil && priority <= b.current.intent.Priority+10 {
+	resting := now.Before(b.restUntil) && priority < restFloor
+	if choice == OptIdle || resting || b.current != nil && priority <= b.current.intent.Priority+10 {
 		return
 	}
 	if choice == OptPlan {
 		b.lastPlan = now
 		b.queue("", "Tentukan satu tujuan pendek berikutnya sesuai kondisimu. reply dikosongkan.")
 		return
-	}
-	if choice == OptExplore {
-		b.lastWalk = now
 	}
 	actions, reason := plan(choice, snap)
 	b.begin(Intent{Goal: choice, Reason: reason, Priority: priority, Actions: actions})

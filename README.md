@@ -1,4 +1,4 @@
-# Project Aether 0.5.0
+# Project Aether 0.5.3
 
 Bot pemain Minecraft Bedrock: Go, Gophertunnel v1.64.1 (Bedrock 26.70), Groq, SQLite.
 Target server: **PaperMC + Geyser**.
@@ -6,6 +6,29 @@ Target server: **PaperMC + Geyser**.
 **Status verifikasi: belum dikompilasi, dites, atau dijalankan.** Field paket dicocokkan dengan
 source Gophertunnel 1.64.1, dan perilaku Geyser (gerakan, hancur/taruh blok, inventory, crafting,
 resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di server.
+
+## Riwayat versi
+
+- **0.5.3**: perbaikan `follow me` ("pemain player tidak terlihat"). Target pengganti seperti
+  `player` diubah jadi nama pembicara, pencocokan nama lebih longgar, dan bot menunggu 15 detik
+  sebelum menyerah.
+- **0.5.2**: bot sigap saat namanya disebut. Koordinat, ikut/sini, dan stop dijawab langsung tanpa
+  LLM; sisanya dijawab Groq, dan pemain diberi tahu jika AI error.
+- **0.5.1**: bot tidak lagi diam di tempat. Ia jalan-jalan dulu, lalu mencari kayu atau hewan
+  sambil berkeliling.
+- **0.5.0**: versi awal.
+
+Perubahan 0.5.1 sampai 0.5.3 belum dikompilasi atau diuji di server.
+
+## Perintah chat cepat
+
+Sebut `aether` di chat (atau whisper). Jika hanya satu pemain yang terlihat, nama tidak perlu.
+
+| Contoh | Hasil |
+|---|---|
+| `aether kamu di koordinat berapa` | menjawab X, Y, Z |
+| `aether follow me`, `aether ikut aku`, `aether sini` | mengikuti selama 2 menit |
+| `aether stop`, `aether diam di sini` | berhenti, lalu diam sekitar 1 menit |
 
 ## Siapkan server
 
@@ -61,7 +84,11 @@ Jika Geyser diperbarui ke versi Bedrock baru, ganti file ini dan perbarui Gopher
 
 Bertahan/kabur, buka shelter saat pagi, makan, pulang atau membangun shelter saat malam,
 berburu, membuat pickaxe, mengambil barang jatuh, membangun rumah 5x5, pedang, pickaxe batu,
-menyapa, rencana dari LLM, menjelajah. Tujuan yang gagal diistirahatkan 2 menit.
+menyapa, rencana dari LLM, jalan-jalan. Tujuan yang gagal diistirahatkan 2 menit.
+
+Sekitar 25 detik pertama setelah masuk, bot jalan-jalan dulu sebelum mulai bekerja. Jika tidak ada
+kayu atau hewan di dekatnya, bot berkeliling mencarinya. Malam hari bot yang sudah punya rumah atau
+shelter tidak keluyuran.
 
 Izin `allow_breaking`, `allow_building`, `allow_hunting` ada di config. Bot tidak mengenal klaim
 lahan atau hewan ternak pemain lain.

@@ -26,7 +26,7 @@ func (e Entity) IsHostile() bool { return hostile[strings.TrimPrefix(e.Type, "mi
 func (s *State) UpsertEntity(e Entity) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.d.entities[e.RuntimeID]; !ok && len(s.d.entities) >= maxEntities {
+	if _, ok := s.d.entities[e.RuntimeID]; !ok && len(s.d.entities) >= maxEntities && !e.IsPlayer() {
 		return
 	}
 	s.d.entities[e.RuntimeID] = e

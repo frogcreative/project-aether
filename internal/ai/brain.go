@@ -47,6 +47,12 @@ type Event struct {
 	Whisper bool
 }
 
+const (
+	idlePriority   = 5  // strolling, which anything may replace
+	restFloor      = 60 // goals below this wait after "stop"
+	playerPriority = 65
+)
+
 type task struct {
 	id      int64
 	intent  Intent
@@ -108,7 +114,12 @@ type Brain struct {
 	greeted   map[string]bool
 	lastReply map[string]time.Time
 	lastPlan  time.Time
-	lastWalk  time.Time
+
+	strollUntil time.Time // walk around before starting work
+	restUntil   time.Time
+	listenUntil time.Time
+	speaker     string
+	lastSaid    string
 	blocked   map[string]time.Time // goals that failed recently
 	avoid     []world.Vec3
 	lastAsk   time.Time
@@ -169,7 +180,9 @@ func (b *Brain) start(ctx context.Context, act Actuator) {
 	b.cause, b.causeAt = "", time.Time{}
 	b.greeted = map[string]bool{}
 	b.lastReply = map[string]time.Time{}
-	b.lastPlan, b.lastWalk = time.Now(), time.Now()
+	b.lastPlan = time.Now()
+	b.strollUntil = time.Now().Add(25 * time.Second)
+	b.restUntil, b.listenUntil, b.speaker, b.lastSaid = time.Time{}, time.Time{}, "", ""
 	b.jobs = make(chan llmJob, 4)
 	b.blocked = map[string]time.Time{}
 	b.avoid = nil
@@ -267,7 +280,12 @@ func (b *Brain) tick(now time.Time) error {
 	if b.hold > 0 {
 		b.hold--
 	} else if !b.act.UIPending() {
-		if b.current != nil {
+		// Stop strolling for a moment and face whoever just spoke.
+		if now.Before(b.listenUntil) && (b.current == nil || b.current.intent.Priority <= idlePriority) {
+			if en, ok := skills.FindPlayer(snap.Entities, b.speaker); ok {
+				in.LookAt(en.Position)
+			}
+		} else if b.current != nil {
 			b.run(snap, &in)
 		}
 		if !in.Moving && snap.GameMode != 1 && b.World.HasBlocks() {
@@ -353,13 +371,8 @@ func (b *Brain) handleEvent(ev Event) {
 	}
 }
 
-// plainName ignores the Floodgate prefix and space replacement on Java server names.
-func plainName(s string) string {
-	return strings.ReplaceAll(strings.ToLower(strings.TrimLeft(s, ".*")), "_", " ")
-}
-
 func (b *Brain) onChat(ev Event) {
-	if ev.Source == "" || plainName(ev.Source) == plainName(b.act.Name()) {
+	if ev.Source == "" || skills.PlainName(ev.Source) == skills.PlainName(b.act.Name()) || ev.Message == b.lastSaid {
 		return
 	}
 	b.Log.Info("<%s> %s", ev.Source, ev.Message)
@@ -374,18 +387,33 @@ func (b *Brain) onChat(ev Event) {
 		}
 	}
 	lower := strings.ToLower(ev.Message)
-	addressed := ev.Whisper || players == 1 || strings.Contains(lower, "aether") ||
-		strings.Contains(lower, strings.ToLower(b.act.Name()))
-	if !addressed || b.LLM == nil || b.isPaused() || time.Since(b.lastReply[ev.Source]) < 3*time.Second {
+	botName := strings.ToLower(b.act.Name())
+	mentioned := ev.Whisper || strings.Contains(lower, "aether") || botName != "" && strings.Contains(lower, botName)
+	if !mentioned && players != 1 || b.isPaused() || time.Since(b.lastReply[ev.Source]) < time.Second {
 		return
 	}
 	b.lastReply[ev.Source] = time.Now()
+	b.speaker, b.listenUntil = ev.Source, time.Now().Add(4*time.Second)
+
+	text := strings.ReplaceAll(lower, "aether", "")
+	if botName != "" {
+		text = strings.ReplaceAll(text, botName, "")
+	}
+	if b.obey(ev.Source, quickCommand(strings.TrimSpace(text))) {
+		return
+	}
+	if b.LLM == nil {
+		if mentioned {
+			b.say(ev.Source, "Iya? Aku belum bisa ngobrol bebas, AI-ku belum aktif.")
+		}
+		return
+	}
 	b.queue(ev.Source, "Pemain "+ev.Source+" berkata: "+clip(ev.Message, 400))
 }
 
 const rules = `Kamu Aether, pemain Minecraft Bedrock. Jawab HANYA JSON:
 {"reply":"teks chat atau kosong","intent":null atau {"goal":"","reason":"","priority":0-90,"actions":[{"type":"","target":"","x":0,"z":0}]}}
-Aksi: walk_to(x,z), follow_player(target), explore, go_to_location(target), save_location(target), look_at(target), wait,
+Aksi: walk_to(x,z), follow_player(target = nama pemain persis seperti di pesan), explore, go_to_location(target), save_location(target), look_at(target), wait,
 gather(target: log|stone|dirt|sand|coal, count), collect, hunt(count), eat, craft(target: nama item, count), build(target: house|shelter).
 Kamu belum bisa smelting, bertani, memancing, atau membuka peti; katakan jujur jika diminta.
 Jangan mengaku melakukan apa pun yang tidak ada di riwayat. Balas dalam bahasa pemain, maksimal 1-2 kalimat.
@@ -410,8 +438,9 @@ func (b *Brain) queue(player, prompt string) {
 	for _, l := range places {
 		known = append(known, fmt.Sprintf("%s(%.0f,%.0f)", l.Name, l.Position.X, l.Position.Z))
 	}
-	state := fmt.Sprintf("Status: posisi(%.0f,%.0f,%.0f) health=%.0f hunger=%.0f malam=%t inventory=%v\nLokasi diingat: %s\nRiwayat nyata:\n%s",
-		snap.Position.X, snap.Position.Y, snap.Position.Z, snap.Health, snap.Hunger, snap.Night(),
+	feet := world.FeetPos(snap.Position)
+	state := fmt.Sprintf("Status: posisi(%d,%d,%d) health=%.0f hunger=%.0f malam=%t inventory=%v\nLokasi diingat: %s\nRiwayat nyata:\n%s",
+		feet.X, feet.Y, feet.Z, snap.Health, snap.Hunger, snap.Night(),
 		snap.Inventory, strings.Join(known, "; "), strings.Join(recent, "\n"))
 
 	msgs := []llm.Message{{Role: "system", Content: rules + "\n" + b.Persona.Describe(avg) + "\n" + clip(state, 3000)}}
@@ -428,26 +457,27 @@ func (b *Brain) queue(player, prompt string) {
 }
 
 func (b *Brain) handleResult(r llmResult) {
-	if r.err != nil {
-		b.check(r.err)
-		return
+	res, err := Response{}, r.err
+	if err == nil {
+		res, err = ParseResponse(r.text)
 	}
-	res, err := ParseResponse(r.text)
 	if err != nil {
 		b.check(err)
+		if r.player != "" && !errors.Is(err, context.Canceled) {
+			b.say(r.player, "Maaf, AI-ku lagi error. Coba tanya lagi ya.")
+		}
 		return
 	}
 	if reply := SafeChat(res.Reply); reply != "" && r.player != "" {
-		if err := b.act.SendChat(reply); err != nil {
-			b.check(err)
-			return
-		}
-		b.check(b.Memory.AddLine(b.ctx, r.player, "assistant", reply))
+		b.say(r.player, reply)
 	}
 	if res.Intent == nil || b.respawner.Dead() || b.isPaused() {
 		return
 	}
 	snap := b.World.Snapshot()
+	if r.player != "" {
+		aimAtSpeaker(res.Intent, r.player)
+	}
 	if err := Validate(res.Intent, snap.Position); err != nil {
 		b.check(err)
 		id, dbErr := b.Memory.StartGoal(b.ctx, clip(res.Intent.Goal, 64), clip(res.Intent.Reason, 200), res.Intent.Priority)
@@ -458,6 +488,10 @@ func (b *Brain) handleResult(r llmResult) {
 		return
 	}
 	// A player request may replace an equal or weaker goal.
+	if r.player != "" {
+		res.Intent.Priority, res.Intent.from = playerPriority, r.player
+		b.restUntil = time.Time{}
+	}
 	delete(b.blocked, res.Intent.Goal)
 	b.begin(*res.Intent)
 }

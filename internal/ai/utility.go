@@ -58,6 +58,6 @@ func Choose(s Situation, t personality.Traits) (string, int) {
 	consider(s.PlanDue, OptPlan, 40)
 	consider(s.UngreetedNear, OptGreet, 30+int(t.Sociability*30))
 	consider(!s.HasCamp && !s.CanBuild, OptMarkCamp, 35)
-	consider(s.ExploreDue && day, OptExplore, 10+int(t.Curiosity*25))
+	consider(s.ExploreDue, OptExplore, 10+int(t.Curiosity*25))
 	return best, score
 }

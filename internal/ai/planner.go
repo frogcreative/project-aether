@@ -28,6 +28,8 @@ type Intent struct {
 	Reason   string   `json:"reason"`
 	Priority int      `json:"priority"`
 	Actions  []Action `json:"actions"`
+
+	from string // the player who asked, never set by the model
 }
 
 type Response struct {

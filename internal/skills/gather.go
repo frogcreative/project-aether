@@ -66,6 +66,9 @@ func safeToDig(w *world.State, p world.Pos) bool {
 	return true
 }
 
+// Three minutes of looking around before a gather gives up.
+const searchLimit = 3600
+
 // Gather mines a natural resource until Count more items are carried.
 type Gather struct {
 	Kind  string
@@ -80,6 +83,10 @@ type Gather struct {
 	pickup  *world.Pos
 	wait    int
 	mv      mover
+
+	search   Wander
+	searched int
+	rescan   int
 }
 
 func (g *Gather) candidates(e *Env) []world.Pos {
@@ -136,13 +143,22 @@ func (g *Gather) Step(e *Env) (bool, error) {
 		return true, nil
 	}
 	if g.found == nil {
-		g.found = g.candidates(e)
-		if len(g.found) == 0 {
-			if g.mined > 0 {
-				return true, nil
-			}
-			return false, fmt.Errorf("tidak ada %s yang bisa dijangkau di sekitar", g.Kind)
+		if g.rescan > 0 {
+			g.rescan--
+		} else {
+			g.found, g.rescan = g.candidates(e), 40
 		}
+		if g.found == nil {
+			if g.searched++; g.searched > searchLimit {
+				if g.mined > 0 {
+					return true, nil
+				}
+				return false, fmt.Errorf("sudah keliling tapi belum ketemu %s", g.Kind)
+			}
+			return g.search.Step(e)
+		}
+		g.rescan, g.search, g.mv = 0, Wander{}, mover{}
+		e.Nav.Stop()
 	}
 	goal := func(p world.Pos) bool {
 		for _, c := range g.found {

@@ -31,6 +31,7 @@ const config = {
   planEveryMs: Number(env.PLAN_INTERVAL_SECONDS || 180) * 1000,
   allow: { break: flag('ALLOW_BREAKING'), build: flag('ALLOW_BUILDING'), hunt: flag('ALLOW_HUNTING') },
   autoUi: flag('AUTO_UI'),
+  menuClick: (env.MENU_CLICK || '').split(',').map((r) => r.trim()).filter(Boolean),
   acceptPack: flag('ACCEPT_RESOURCE_PACK'),
   database: env.DATABASE_PATH || path.join(__dirname, 'data', 'aether.db'),
 };
@@ -79,7 +80,8 @@ function connect() {
   const brain = new Brain({ bot, goals, Vec3, memory, persona, llm, log, allow: config.allow, planEveryMs: config.planEveryMs });
   brain.paused = paused;
   const auth = new Auth(bot, config.password, log);
-  const monitor = new LoginMonitor({ bot, log, memory, auth, autoUi: config.autoUi, acceptPack: config.acceptPack });
+  const monitor = new LoginMonitor({ bot, log, memory, auth, autoUi: config.autoUi, acceptPack: config.acceptPack,
+    rules: config.menuClick });
   // Dialogs can arrive before the bot has joined the world.
   const dialogs = new Dialogs({ client: bot._client, password: config.password, log,
     onNote: (kind, text) => monitor.note(kind, text), onAsk: (text) => monitor.asks.add(text) });
@@ -139,7 +141,7 @@ function disconnect() {
 
 const help = `/help /status /connect /disconnect /chat <pesan> /goals /memory /inventory /errors
 /walk <x> <y> <z> | /walk <x> <z>   /follow <nama>   /pos
-/stop (jeda AI)   /resume   /monitor   /gui   /click <slot>   /close   /dialog <nomor>   /exit`;
+/stop (jeda AI)   /resume   /monitor   /gui   /click <slot> [kanan]   /use <1-9>   /close   /dialog <nomor>   /exit`;
 
 function list(title, rows) {
   console.log(`${title} (${rows.length})`);
@@ -193,7 +195,7 @@ async function command(line) {
     case '/gui': return console.log(session?.monitor.show() ?? 'Belum terhubung.');
     case '/click':
       if (!session || !Number.isInteger(Number(args[0]))) return console.log('pakai: /click <slot>');
-      return session.monitor.click(Number(args[0]));
+      return session.monitor.click(Number(args[0]), args[1] === 'kanan');
     case '/close': return session?.monitor.close();
     // Works before joining too, since some dialogs block the join.
     case '/dialog': return session ? session.dialogs.press(Number(args[0])) : log.info('Belum terhubung.');
@@ -214,9 +216,16 @@ async function command(line) {
       if (paused) return console.log('AI sedang dijeda; /resume dulu.');
       return brain.obey(findPlayer(bot, args[0]).username, 'follow');
     case '/pos': return log.info(brain.where());
+    case '/use': {
+      const number = Number(args[0]);
+      if (!Number.isInteger(number) || number < 1 || number > 9) return console.log('pakai: /use <1-9>');
+      bot.setQuickBarSlot(number - 1);
+      return setTimeout(() => bot.activateItem(), 300);
+    }
     // Sent as typed, so the operator can run server commands.
     case '/chat': return bot.chat(args.join(' '));
-    case '/inventory': return list('Inventory', bot.inventory.items().map((i) => `${i.name} x${i.count}`));
+    case '/inventory': return list('Inventory', bot.inventory.items()
+      .map((i) => `${i.name} x${i.count}${i.slot >= 36 && i.slot <= 44 ? ` (hotbar ${i.slot - 35})` : ''}`));
     default: return console.log('perintah tidak dikenal; /help');
   }
 }

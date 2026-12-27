@@ -16,8 +16,13 @@ const POSITIVE = [
   [65, ['play', 'main', 'join', 'masuk', 'start', 'mulai', 'enter']],
 ];
 
+// Many servers write menus in small capitals, which would not match ordinary letters.
+const SMALL_CAPS = 'ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ';
+const ordinary = (text) => [...String(text).normalize('NFKC')]
+  .map((c) => (SMALL_CAPS.includes(c) ? String.fromCharCode(97 + SMALL_CAPS.indexOf(c)) : c)).join('');
+
 // Lower case words padded with spaces, for whole word matching.
-const words = (text) => ` ${String(text).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
+const words = (text) => ` ${ordinary(text).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
 const has = (text, list) => list.some((w) => words(text).includes(` ${w} `));
 const score = (label) => (has(label, DANGER) ? 0 : POSITIVE.find(([, list]) => has(label, list))?.[0] ?? 0);
 
@@ -27,6 +32,20 @@ function pickItem(title, items) {
   const ranked = items.map((item) => ({ item, value: score(item.label) })).sort((a, b) => b.value - a.value);
   if (!ranked.length || !ranked[0].value || ranked[1]?.value === ranked[0].value) return null;
   return ranked[0].item;
+}
+
+// MENU_CLICK rules: a slot number or words from the item name, tried in order.
+function ruleItem(rules, items) {
+  for (const rule of rules) {
+    const found = items.find((i) => (/^\d+$/.test(rule) ? i.slot === Number(rule) : words(i.label).includes(words(rule))));
+    if (found) return found;
+  }
+  return null;
+}
+
+function itemLabel(item) {
+  const component = item.components?.find((c) => c.type === 'item_name')?.data;
+  return plainText(item.customName).trim() || plainText(component).trim() || item.displayName;
 }
 
 const ADVICE = [
@@ -42,8 +61,9 @@ const ADVICE = [
 ];
 
 class LoginMonitor {
-  constructor({ bot, log, memory, auth, autoUi = true, acceptPack = true }) {
-    Object.assign(this, { bot, log, memory, auth, autoUi, acceptPack });
+  constructor({ bot, log, memory, auth, autoUi = true, acceptPack = true, rules = [], delay = 1500 }) {
+    Object.assign(this, { bot, log, memory, auth, autoUi, acceptPack, rules, delay });
+    this.clicks = new Map(); // automatic clicks per menu title, so a reopening menu cannot loop
     this.joinedAt = Date.now();
     this.spawned = false;
     this.notes = [];
@@ -91,46 +111,53 @@ class LoginMonitor {
   }
 
   onWindow(window) {
-    const title = plainText(window.title);
-    const items = window.containerItems().map((item) => ({
-      slot: item.slot,
-      label: plainText(item.customName) || item.displayName,
-      name: item.name,
-    }));
-    this.window = { id: window.id, title, items };
-    console.log(`[MONITOR] Server membuka menu "${title}":`);
-    for (const i of items) console.log(`[MONITOR]   slot ${i.slot}: ${i.label} (${i.name})`);
+    this.window = { id: window.id, title: plainText(window.title), source: window };
+    // Many menu plugins fill the chest after opening it, so read it a little later.
+    this.timers.push(setTimeout(() => this.handleMenu(window.id), this.delay));
+  }
+
+  items() {
+    return (this.window?.source.containerItems() ?? [])
+      .map((item) => ({ slot: item.slot, label: itemLabel(item), name: item.name }));
+  }
+
+  handleMenu(id) {
+    if (this.window?.id !== id) return;
+    const { title } = this.window;
+    const items = this.items();
+    console.log(this.show());
     console.log('[MONITOR] Pilih dengan /click <slot>, atau /close.');
 
-    const remembered = JSON.parse(this.memory.getKV('ui_choices') || '{}')[title];
-    const choice = items.find((i) => i.label === remembered)
-      ?? (this.autoUi && this.fresh() ? pickItem(title, items) : null);
-    if (!choice) {
+    const saved = JSON.parse(this.memory.getKV('ui_choices') || '{}')[title];
+    const choice = (saved && (items.find((i) => i.label === saved.label) ?? items.find((i) => i.slot === saved.slot)))
+      ?? (this.fresh() ? ruleItem(this.rules, items) ?? (this.autoUi ? pickItem(title, items) : null) : null);
+    const done = this.clicks.get(title) ?? 0;
+    if (!choice || done >= 3) {
       if (this.fresh()) this.asks.add(`Pilih item di menu "${title}" (/gui lalu /click).`);
       return;
     }
-    setTimeout(() => {
-      if (this.window?.id !== window.id) return;
-      this.log.info(`Menu "${title}": mengeklik ${choice.label}.`);
-      this.bot.clickWindow(choice.slot, 0, 0).catch((err) => this.log.error(err.message));
-    }, 800);
+    this.clicks.set(title, done + 1);
+    this.log.info(`Menu "${title}": mengeklik ${choice.label} (slot ${choice.slot}).`);
+    this.bot.clickWindow(choice.slot, 0, 0).catch((err) => this.log.error(`klik menu gagal: ${err.message}`));
   }
 
   show() {
     if (!this.window) return 'Tidak ada menu terbuka.';
-    return [`Menu "${this.window.title}"`, ...this.window.items.map((i) => `  ${i.slot}: ${i.label} (${i.name})`)].join('\n');
+    const items = this.items();
+    return [`[MONITOR] Menu "${this.window.title}"`,
+      ...(items.length ? items.map((i) => `[MONITOR]   slot ${i.slot}: ${i.label} (${i.name})`) : ['[MONITOR]   (kosong)'])].join('\n');
   }
 
   // A manual click is remembered and repeated the next time the same menu opens.
-  async click(slot) {
+  async click(slot, right = false) {
     if (!this.window) throw new Error('tidak ada menu terbuka');
-    const item = this.window.items.find((i) => i.slot === slot);
+    const item = this.items().find((i) => i.slot === slot);
     if (item) {
       const choices = JSON.parse(this.memory.getKV('ui_choices') || '{}');
-      choices[this.window.title] = item.label;
+      choices[this.window.title] = { label: item.label, slot };
       this.memory.setKV('ui_choices', JSON.stringify(choices));
     }
-    await this.bot.clickWindow(slot, 0, 0);
+    await this.bot.clickWindow(slot, right ? 1 : 0, 0);
   }
 
   close() {
@@ -161,4 +188,4 @@ class LoginMonitor {
   stop() { this.timers.forEach(clearTimeout); }
 }
 
-module.exports = { LoginMonitor, pickItem, HINT };
+module.exports = { LoginMonitor, pickItem, ruleItem, HINT };

@@ -193,3 +193,16 @@ test('the AuthMe register dialog is answered with a length-prefixed payload', ()
   assert.strictEqual(nbt.toString().split('rahasia').length, 3);
   assert.strictEqual(dialogs.handled, true);
 });
+
+test('a chest menu filled late is clicked by MENU_CLICK, even in small capitals', async () => {
+  const clicked = [];
+  let filled = [];
+  const monitor = new LoginMonitor({ bot: { clickWindow: async (slot) => clicked.push(slot) }, log: quiet,
+    memory: new Memory(':memory:'), rules: ['survival'], delay: 0 });
+  monitor.onWindow({ id: 1, title: 'Teleport', containerItems: () => filled });
+  filled = [{ slot: 11, name: 'grass_block', displayName: 'Grass Block', customName: 'ꜱᴜʀᴠɪᴠᴀʟ' },
+    { slot: 15, name: 'diamond', displayName: 'Diamond', customName: 'SkyBlock' }];
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  monitor.stop();
+  assert.deepStrictEqual(clicked, [11]);
+});

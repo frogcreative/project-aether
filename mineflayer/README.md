@@ -1,4 +1,4 @@
-# Project Aether 0.7.1 (Mineflayer)
+# Project Aether 0.7.2 (Mineflayer)
 
 Semua fitur utama versi Go sudah dipindahkan ke sini. Butuh Node.js 22.13 atau lebih baru.
 
@@ -24,7 +24,13 @@ Semua fitur utama versi Go sudah dipindahkan ke sini. Butuh Node.js 22.13 atau l
 
     /help /status /connect /disconnect /chat <pesan> /goals /memory /inventory /errors
     /walk <x> <y> <z>   /follow <nama>   /pos   /stop (jeda AI)   /resume
-    /monitor   /gui   /click <slot>   /close   /exit
+    /monitor   /gui   /click <slot> [kanan]   /use <1-9>   /close   /dialog <nomor>   /exit
+
+## Menu server (chest GUI)
+
+Isi menu tampil di terminal. Pilih dengan `/click <slot>`; pilihan diingat untuk join berikutnya.
+Atau tulis di `.env`: `MENU_CLICK=survival` (nama item atau nomor slot). Jika menu dibuka lewat
+item di hotbar, pakai `/use <1-9>`.
 
 ## Belum ada
 

@@ -23,8 +23,6 @@ class Brain {
     this.lastReply = new Map();
     this.avoid = memory.deaths(0, 20);
     this.pending = 0;
-    this.heldUntil = 0; // no autonomous movement while the server holds the bot
-    this.pulls = [];
     this.timers = [];
     this.skills = createSkills({ bot, goals, Vec3, memory, allow, avoid: this.avoid, log, dimension: () => this.dimension() });
   }
@@ -63,25 +61,7 @@ class Brain {
 
   alive() { return Boolean(this.bot.entity) && this.bot.health > 0; }
 
-  ready() {
-    const now = Date.now();
-    return this.started && !this.paused && now >= this.readyAt && now >= this.heldUntil && this.alive();
-  }
-
-  hold(reason, ms) {
-    if (Date.now() >= this.heldUntil) this.log.info(`Gerak otomatis dijeda: ${reason}.`);
-    this.heldUntil = Date.now() + ms;
-    this.abort('cancelled', reason);
-  }
-
-  release() { this.heldUntil = 0; }
-
-  // The server moved the bot. Several times in a row means it is not allowed to walk.
-  pulledBack() {
-    const now = Date.now();
-    this.pulls = [...this.pulls.filter((t) => now - t < 15000), now];
-    if (this.current && this.pulls.length >= 3) this.hold('server terus menarik bot balik', 60000);
-  }
+  ready() { return this.started && !this.paused && Date.now() >= this.readyAt && this.alive(); }
 
   status() {
     return { goal: this.current?.intent.goal ?? '-', activity: this.current?.activity ?? 'diam', paused: this.paused };

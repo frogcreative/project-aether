@@ -31,6 +31,7 @@ const config = {
   planEveryMs: Number(env.PLAN_INTERVAL_SECONDS || 180) * 1000,
   allow: { break: flag('ALLOW_BREAKING'), build: flag('ALLOW_BUILDING'), hunt: flag('ALLOW_HUNTING') },
   autoUi: flag('AUTO_UI'),
+  joinCommands: (env.JOIN_COMMANDS || '').split(',').map((c) => c.trim()).filter(Boolean),
   menuClick: (env.MENU_CLICK || '').split(',').map((r) => r.trim()).filter(Boolean),
   acceptPack: flag('ACCEPT_RESOURCE_PACK'),
   database: env.DATABASE_PATH || path.join(__dirname, 'data', 'aether.db'),
@@ -84,14 +85,13 @@ function connect() {
     rules: config.menuClick });
   // Dialogs can arrive before the bot has joined the world.
   const dialogs = new Dialogs({ client: bot._client, password: config.password, log,
-    onNote: (kind, text) => monitor.note(kind, text), onAsk: (text) => monitor.asks.add(text),
-    onBlock: (title) => brain.hold(`server menunggu dialog "${title}"`, 90000) });
-  bot._client.on('clear_dialog', () => brain.safely(() => brain.release()));
+    onNote: (kind, text) => monitor.note(kind, text), onAsk: (text) => monitor.asks.add(text) });
   bot._client.on('show_dialog', (packet) => brain.safely(() => dialogs.onShow(packet)));
   const current = { bot, brain, auth, monitor, dialogs };
   session = current;
   const startedAt = Date.now();
   let joined = false;
+  const joinTimers = [];
   let pulled = 0;
 
   monitor.attach();
@@ -109,13 +109,18 @@ function connect() {
     auth.onJoin(dialogs.handled);
     monitor.onSpawn();
     brain.start();
+    if (config.joinCommands.length) {
+      config.joinCommands.forEach((text, n) => joinTimers.push(setTimeout(() => {
+        log.info(`Perintah join: ${text}`);
+        bot.chat(text);
+      }, 5000 + n * 3000)));
+    }
   });
   bot.on('messagestr', (line, position, _json, sender) => brain.safely(() => onLine(current, line, position, sender)));
   bot.on('death', () => brain.safely(() => brain.onDeath()));
   bot._client.on('death_combat_event', (packet) => brain.safely(() => brain.onDeathMessage(packet.message)));
   // The server moved the bot: a teleport, or a rejected step.
   bot.on('forcedMove', () => brain.safely(() => {
-    brain.pulledBack();
     if (Date.now() - pulled < 30000) return;
     pulled = Date.now();
     log.info(`Server memindahkan bot ke ${brain.where()}`);
@@ -126,6 +131,7 @@ function connect() {
     brain.safely(() => brain.stop());
     auth.stop();
     dialogs.stop();
+    joinTimers.forEach(clearTimeout);
     monitor.stop();
     if (session !== current) return;
     session = null;

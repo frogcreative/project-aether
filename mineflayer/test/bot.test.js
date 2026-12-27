@@ -207,17 +207,6 @@ test('a chest menu filled late is clicked by MENU_CLICK, even in small capitals'
   assert.deepStrictEqual(clicked, [11]);
 });
 
-test('the bot stands still while the server holds it', () => {
-  const { brain } = setup();
-  brain.decide();
-  assert.ok(brain.current);
-  for (let i = 0; i < 3; i += 1) brain.pulledBack();
-  assert.strictEqual(brain.current, null);
-  assert.strictEqual(brain.ready(), false);
-  brain.release();
-  assert.strictEqual(brain.ready(), true);
-});
-
 test('a dialog button sends its own data back and a link code is shown once', () => {
   const str = (value) => ({ type: 'string', value });
   const dialog = (minutes) => ({ dialog: { type: 'compound', value: {
@@ -229,12 +218,10 @@ test('a dialog button sends its own data back and a link code is shown once', ()
   } } });
   const written = [];
   const notes = [];
-  let blocked = 0;
   const dialogs = new Dialogs({ client: { state: 'play', writeRaw: (b) => written.push(b) }, password: 'rahasia',
-    log: quiet, onNote: (k) => notes.push(k), onAsk() {}, onBlock: () => { blocked += 1; } });
+    log: quiet, onNote: (k) => notes.push(k), onAsk() {} });
   dialogs.onShow(dialog(15));
   dialogs.onShow(dialog(14));
-  assert.strictEqual(blocked, 2);
   assert.strictEqual(notes.filter((k) => k === 'dialog').length, 1);
   dialogs.press(1);
   assert.strictEqual(written[0][0], 0x44);

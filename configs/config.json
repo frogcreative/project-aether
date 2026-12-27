@@ -1,0 +1,13 @@
+{
+  "server": "127.0.0.1:19132",
+  "database_path": "data/aether.db",
+  "token_path": "data/token.json",
+  "plan_interval_seconds": 180,
+  "auto_connect": false,
+  "block_states_path": "data/block_palette.nbt",
+  "allow_breaking": true,
+  "allow_building": true,
+  "allow_hunting": true,
+  "auto_ui": true,
+  "ui_rules": []
+}

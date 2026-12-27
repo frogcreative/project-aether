@@ -1,4 +1,4 @@
-# Project Aether 0.7.2 (Mineflayer)
+# Project Aether 0.7.3 (Mineflayer)
 
 Semua fitur utama versi Go sudah dipindahkan ke sini. Butuh Node.js 22.13 atau lebih baru.
 

@@ -206,3 +206,49 @@ test('a chest menu filled late is clicked by MENU_CLICK, even in small capitals'
   monitor.stop();
   assert.deepStrictEqual(clicked, [11]);
 });
+
+test('the bot stands still while the server holds it', () => {
+  const { brain } = setup();
+  brain.decide();
+  assert.ok(brain.current);
+  for (let i = 0; i < 3; i += 1) brain.pulledBack();
+  assert.strictEqual(brain.current, null);
+  assert.strictEqual(brain.ready(), false);
+  brain.release();
+  assert.strictEqual(brain.ready(), true);
+});
+
+test('a dialog button sends its own data back and a link code is shown once', () => {
+  const str = (value) => ({ type: 'string', value });
+  const dialog = (minutes) => ({ dialog: { type: 'compound', value: {
+    title: str('Link your Discord'),
+    body: { type: 'compound', value: { contents: str(`Kode 120529, berlaku ${minutes} menit`) } },
+    actions: { type: 'list', value: { type: 'compound', value: [{ label: str('Check again'),
+      action: { type: 'compound', value: { type: str('minecraft:dynamic/custom'), id: str('paper:dialog_click_callback'),
+        additions: { type: 'compound', value: { id: str('abc'), n: { type: 'int', value: 7 } } } } } }] } },
+  } } });
+  const written = [];
+  const notes = [];
+  let blocked = 0;
+  const dialogs = new Dialogs({ client: { state: 'play', writeRaw: (b) => written.push(b) }, password: 'rahasia',
+    log: quiet, onNote: (k) => notes.push(k), onAsk() {}, onBlock: () => { blocked += 1; } });
+  dialogs.onShow(dialog(15));
+  dialogs.onShow(dialog(14));
+  assert.strictEqual(blocked, 2);
+  assert.strictEqual(notes.filter((k) => k === 'dialog').length, 1);
+  dialogs.press(1);
+  assert.strictEqual(written[0][0], 0x44);
+  assert.ok(written[0].includes('abc'));
+  assert.ok(!written[0].includes('rahasia'));
+  assert.ok(written[0].includes(Buffer.from([3, 0, 1, 0x6e, 0, 0, 0, 7])));
+});
+
+test('a restored session cancels the pending login commands', () => {
+  const sent = [];
+  const auth = new Auth({ chat: (t) => sent.push(t) }, 'rahasia', quiet);
+  auth.onJoin();
+  auth.onLine('You are not logged in, please use /login');
+  auth.onLine('Logged-in due to Session Reconnection.');
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(auth.timers.every((timer) => timer._destroyed), true);
+});

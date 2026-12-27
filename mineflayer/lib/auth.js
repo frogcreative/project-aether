@@ -28,6 +28,11 @@ class Auth {
   // Only system lines are passed in, so another player cannot trigger this.
   onLine(line) {
     if (!this.password) return;
+    // Already in (for example a restored session): the pending commands are not needed.
+    if (/^(?!.*\b(not|belum|please|silakan)\b).*(successful login|successfully logged[- ]?in|logged-in due to session|session restored|login berhasil|berhasil login)/i.test(line)) {
+      this.stop();
+      return;
+    }
     const usage = line.match(/(?:usage|penggunaan|gunakan)\s*:?\s*\/register\s+(.*)$/i);
     if (usage) {
       const args = usage[1].match(/<[^>]*>|\[[^\]]*\]|\S+/g) ?? [];

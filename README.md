@@ -1,4 +1,4 @@
-# Project Aether 0.7.2
+# Project Aether 0.7.3
 
 Bot pemain Minecraft Bedrock: Go, Gophertunnel v1.64.1 (Bedrock 26.70), Groq, SQLite.
 Target server: **PaperMC + Geyser**.
@@ -9,6 +9,8 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
 
 ## Riwayat versi
 
+- **0.7.3**: bot diam saat ditahan server (dialog yang menunggu pemain, atau ditarik balik berulang),
+  kode di dialog ditampilkan, dan tidak mengirim login jika sesi sudah dipulihkan.
 - **0.7.2**: menu chest dibaca setelah terisi, mengenali huruf kecil kapital, bisa diatur dengan
   `MENU_CLICK`, dan ada perintah `/use`.
 - **0.7.1**: dialog register/login AuthMe diisi otomatis.

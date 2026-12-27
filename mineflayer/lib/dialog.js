@@ -11,8 +11,17 @@ function simplify(tag) {
   return tag.value;
 }
 
+// The button's own data with its NBT types, which must be sent back unchanged.
+function rawAdditions(tag) {
+  const root = tag?.value ?? {};
+  const list = root.actions?.value?.value ?? [root.yes, root.no, root.action].filter(Boolean).map((a) => a.value);
+  return list.map((button) => button.action?.value?.additions?.value ?? button.action?.value?.payload?.value ?? {});
+}
+
 function parseDialog(packet) {
-  const dialog = simplify(packet.dialog?.data ?? packet.dialog) ?? {};
+  const tag = packet.dialog?.data ?? packet.dialog;
+  const dialog = simplify(tag) ?? {};
+  const raw = rawAdditions(tag);
   const actions = dialog.actions ?? [dialog.yes, dialog.no, dialog.action].filter(Boolean);
   return {
     title: plainText(dialog.title),
@@ -25,11 +34,11 @@ function parseDialog(packet) {
       options: (i.options ?? []).map((o) => o.id ?? o),
       start: i.start,
     })),
-    buttons: actions.map((a) => ({
+    buttons: actions.map((a, n) => ({
       label: plainText(a.label),
       type: String(a.action?.type ?? '').replace('minecraft:', ''),
       id: a.action?.id ?? '',
-      additions: a.action?.additions ?? a.action?.payload ?? {},
+      additions: raw[n] ?? {},
     })),
   };
 }
@@ -62,20 +71,48 @@ const short = (text) => {
   return Buffer.concat([size, data]);
 };
 
-// Unnamed network NBT compound: strings, booleans (bytes) and numbers (floats).
-function compound(values) {
-  const parts = [Buffer.from([10])];
-  for (const [key, value] of Object.entries(values)) {
-    if (typeof value === 'string') parts.push(Buffer.from([8]), short(key), short(value));
-    else if (typeof value === 'boolean') parts.push(Buffer.from([1]), short(key), Buffer.from([value ? 1 : 0]));
-    else if (typeof value === 'number') {
-      const float = Buffer.alloc(4);
-      float.writeFloatBE(value);
-      parts.push(Buffer.from([5]), short(key), float);
+const TAGS = { byte: 1, short: 2, int: 3, long: 4, float: 5, double: 6, byteArray: 7, string: 8, list: 9,
+  compound: 10, intArray: 11, longArray: 12 };
+
+function sized(bytes, write) {
+  const out = Buffer.alloc(bytes);
+  write(out);
+  return out;
+}
+
+function payload(type, value) {
+  switch (type) {
+    case 'byte': return sized(1, (b) => b.writeInt8(value));
+    case 'short': return sized(2, (b) => b.writeInt16BE(value));
+    case 'int': return sized(4, (b) => b.writeInt32BE(value));
+    // Longs arrive as [high, low].
+    case 'long': return Buffer.concat([payload('int', value[0]), payload('int', value[1])]);
+    case 'float': return sized(4, (b) => b.writeFloatBE(value));
+    case 'double': return sized(8, (b) => b.writeDoubleBE(value));
+    case 'string': return short(value);
+    case 'byteArray': case 'intArray': case 'longArray': {
+      const item = { byteArray: 'byte', intArray: 'int', longArray: 'long' }[type];
+      return Buffer.concat([payload('int', value.length), ...value.map((v) => payload(item, v))]);
     }
+    case 'list': return Buffer.concat([Buffer.from([TAGS[value.type] ?? 0]), payload('int', value.value.length),
+      ...value.value.map((v) => payload(value.type, v))]);
+    case 'compound': return Buffer.concat([...Object.entries(value).flatMap(([key, tag]) =>
+      [Buffer.from([TAGS[tag.type]]), short(key), payload(tag.type, tag.value)]), Buffer.from([0])]);
+    default: throw new Error(`tipe NBT tidak dikenal: ${type}`);
   }
-  parts.push(Buffer.from([0]));
-  return Buffer.concat(parts);
+}
+
+const tagged = (value) => {
+  if (typeof value === 'string') return { type: 'string', value };
+  if (typeof value === 'boolean') return { type: 'byte', value: value ? 1 : 0 };
+  if (typeof value === 'number') return { type: 'float', value };
+  return value; // already {type, value}
+};
+
+// Unnamed network NBT compound.
+function compound(values) {
+  const tags = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, tagged(v)]));
+  return Buffer.concat([Buffer.from([10]), payload('compound', tags)]);
 }
 
 // The game reads id, byte length, then NBT. minecraft-data omits the length, so the packet is built here.
@@ -95,8 +132,9 @@ function clickPacket(client, id, values) {
 }
 
 class Dialogs {
-  constructor({ client, password, log, onNote, onAsk, delay = 1000 }) {
-    Object.assign(this, { client, password, log, onNote, onAsk, delay });
+  constructor({ client, password, log, onNote, onAsk, onBlock = () => {}, delay = 1000 }) {
+    Object.assign(this, { client, password, log, onNote, onAsk, onBlock, delay });
+    this.seen = '';
     this.current = null;
     this.tries = new Map();
     this.handled = false; // true once login went through a dialog
@@ -106,11 +144,20 @@ class Dialogs {
   onShow(packet) {
     const dialog = parseDialog(packet);
     this.current = dialog;
+    const button = dialog.buttons.find(isAuthSubmit);
+    // Anything but a password form waits for a person, so the bot must not wander off.
+    if (!button) this.onBlock(dialog.title);
+
+    // Servers resend a dialog to update its countdown; print it again only when the code changes.
+    const code = dialog.body.join(' ').match(/(?<![\d])\d{4,8}(?![\d])/)?.[0] ?? '';
+    const signature = `${dialog.title}|${code}`;
+    if (!button && signature === this.seen) return;
+    this.seen = signature;
     this.onNote('dialog', `${dialog.title} | ${dialog.body.join(' ')}`);
     this.onNote('dialog isian', dialog.inputs.map((i) => `${i.key} (${i.label})`).join(', ') || '-');
-    this.onNote('dialog tombol', dialog.buttons.map((b, n) => `${n + 1}. ${b.label} [${b.id}]`).join(', ') || '-');
+    this.onNote('dialog tombol', dialog.buttons.map((b, n) => `${n + 1}. ${b.label}`).join(', ') || '-');
+    if (code) this.log.info(`KODE di dialog "${dialog.title}": ${code}`);
 
-    const button = dialog.buttons.find(isAuthSubmit);
     if (!button || !this.password) {
       this.onAsk(button ? 'Isi AUTH_PASSWORD di .env.' : `Dialog "${dialog.title}": pilih dengan /dialog <nomor>.`);
       return;

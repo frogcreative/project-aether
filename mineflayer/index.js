@@ -84,7 +84,9 @@ function connect() {
     rules: config.menuClick });
   // Dialogs can arrive before the bot has joined the world.
   const dialogs = new Dialogs({ client: bot._client, password: config.password, log,
-    onNote: (kind, text) => monitor.note(kind, text), onAsk: (text) => monitor.asks.add(text) });
+    onNote: (kind, text) => monitor.note(kind, text), onAsk: (text) => monitor.asks.add(text),
+    onBlock: (title) => brain.hold(`server menunggu dialog "${title}"`, 90000) });
+  bot._client.on('clear_dialog', () => brain.safely(() => brain.release()));
   bot._client.on('show_dialog', (packet) => brain.safely(() => dialogs.onShow(packet)));
   const current = { bot, brain, auth, monitor, dialogs };
   session = current;
@@ -112,11 +114,12 @@ function connect() {
   bot.on('death', () => brain.safely(() => brain.onDeath()));
   bot._client.on('death_combat_event', (packet) => brain.safely(() => brain.onDeathMessage(packet.message)));
   // The server moved the bot: a teleport, or a rejected step.
-  bot.on('forcedMove', () => {
-    if (Date.now() - pulled < 3000) return;
+  bot.on('forcedMove', () => brain.safely(() => {
+    brain.pulledBack();
+    if (Date.now() - pulled < 30000) return;
     pulled = Date.now();
     log.info(`Server memindahkan bot ke ${brain.where()}`);
-  });
+  }));
   bot.on('kicked', (reason) => monitor.onKick(reason));
   bot.on('error', (err) => log.error(err.message));
   bot.on('end', (reason) => {

@@ -75,17 +75,33 @@ function authenticate(line) {
   log('Mengirim login AuthMe.');
 }
 
-function onLine(line, position) {
+function mentionsBot(text) {
+  const lower = text.toLowerCase();
+  return lower.includes('aether') || lower.includes(bot.username.toLowerCase());
+}
+
+// Some chat plugins print only the text, so fall back to the sender id sent with it.
+function speakerOf(line, sender, others) {
+  const parsed = parseChat(line, others);
+  if (parsed) return parsed;
+  const name = sender && others.find((n) => bot.players[n].uuid === sender);
+  if (name) return { name, message: line };
+  // With no id either, only a lone player can be the one who called.
+  if (others.length === 1 && mentionsBot(line) && !line.startsWith('[')) return { name: others[0], message: line };
+  return null;
+}
+
+function onLine(line, position, _json, sender) {
   console.log(`[CHAT] ${line}`);
+  if (sender && sender === bot.player?.uuid) return;
   const others = Object.keys(bot.players).filter((n) => n !== bot.username);
-  const chat = parseChat(line, others);
+  const chat = speakerOf(line, sender, others);
   if (!chat) {
     if (position !== 'chat') authenticate(line);
+    if (mentionsBot(line)) log(`Pengirim tidak diketahui (jenis: ${position}, pemain lain: ${others.join(', ') || 'tidak ada'}).`);
     return;
   }
-  const lower = chat.message.toLowerCase();
-  const mentioned = lower.includes('aether') || lower.includes(bot.username.toLowerCase());
-  if (!mentioned && others.length !== 1) return;
+  if (!mentionsBot(chat.message) && others.length !== 1) return;
 
   switch (quickCommand(chat.message, bot.username)) {
     case 'position':

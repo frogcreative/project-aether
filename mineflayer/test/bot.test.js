@@ -10,6 +10,7 @@ const { Auth } = require('../lib/auth');
 const { LoginMonitor, pickItem } = require('../lib/monitor');
 const { plainText, safeChat, Logger } = require('../lib/util');
 const { validate, aimAtSpeaker } = require('../lib/planner');
+const { Dialogs } = require('../lib/dialog');
 
 const quiet = { info() {}, error() {} };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -162,4 +163,33 @@ test('memory survives a restart', (t) => {
   assert.strictEqual(memory.player('Sean').avgChars, 10);
   assert.strictEqual(memory.location('home').x, 4);
   memory.close();
+});
+
+test('the AuthMe register dialog is answered with a length-prefixed payload', () => {
+  const str = (value) => ({ type: 'string', value });
+  const packet = { dialog: { type: 'compound', value: {
+    title: str('Register'),
+    inputs: { type: 'list', value: { type: 'compound', value: [
+      { type: str('minecraft:text'), key: str('password') }, { type: str('minecraft:text'), key: str('confirm') }] } },
+    actions: { type: 'list', value: { type: 'compound', value: [{
+      label: { type: 'compound', value: { text: str('Register') } },
+      action: { type: 'compound', value: { type: str('minecraft:dynamic/custom'), id: str('authme:prejoin-register/submit') } } }] } },
+  } } };
+  const written = [];
+  const client = { state: 'configuration', writeRaw: (b) => written.push(b) };
+  const dialogs = new Dialogs({ client, password: 'rahasia', log: quiet, onNote() {}, onAsk() {}, delay: 0 });
+  dialogs.onShow(packet);
+  dialogs.press(1);
+  dialogs.stop();
+  const sent = written[0];
+  const id = 'authme:prejoin-register/submit';
+  assert.strictEqual(sent[0], 0x08);
+  assert.strictEqual(sent[1], id.length);
+  assert.strictEqual(sent.subarray(2, 2 + id.length).toString(), id);
+  const nbt = sent.subarray(3 + id.length);
+  assert.strictEqual(sent[2 + id.length], nbt.length);
+  assert.strictEqual(nbt[0], 10);
+  assert.strictEqual(nbt.at(-1), 0);
+  assert.strictEqual(nbt.toString().split('rahasia').length, 3);
+  assert.strictEqual(dialogs.handled, true);
 });

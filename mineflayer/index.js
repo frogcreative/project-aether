@@ -14,6 +14,7 @@ const { Groq } = require('./lib/llm');
 const { Brain } = require('./lib/brain');
 const { Auth } = require('./lib/auth');
 const { LoginMonitor } = require('./lib/monitor');
+const { Dialogs } = require('./lib/dialog');
 const { version } = require('./package.json');
 
 const envFile = path.join(__dirname, '.env');
@@ -79,7 +80,11 @@ function connect() {
   brain.paused = paused;
   const auth = new Auth(bot, config.password, log);
   const monitor = new LoginMonitor({ bot, log, memory, auth, autoUi: config.autoUi, acceptPack: config.acceptPack });
-  const current = { bot, brain, auth, monitor };
+  // Dialogs can arrive before the bot has joined the world.
+  const dialogs = new Dialogs({ client: bot._client, password: config.password, log,
+    onNote: (kind, text) => monitor.note(kind, text), onAsk: (text) => monitor.asks.add(text) });
+  bot._client.on('show_dialog', (packet) => brain.safely(() => dialogs.onShow(packet)));
+  const current = { bot, brain, auth, monitor, dialogs };
   session = current;
   const startedAt = Date.now();
   let joined = false;
@@ -97,7 +102,7 @@ function connect() {
     if (joined) return brain.safely(() => brain.onRespawn());
     joined = true;
     log.info(`Masuk (Minecraft ${bot.version}). Posisi: ${brain.where()}`);
-    auth.onJoin();
+    auth.onJoin(dialogs.handled);
     monitor.onSpawn();
     brain.start();
   });
@@ -115,6 +120,7 @@ function connect() {
   bot.on('end', (reason) => {
     brain.safely(() => brain.stop());
     auth.stop();
+    dialogs.stop();
     monitor.stop();
     if (session !== current) return;
     session = null;
@@ -133,7 +139,7 @@ function disconnect() {
 
 const help = `/help /status /connect /disconnect /chat <pesan> /goals /memory /inventory /errors
 /walk <x> <y> <z> | /walk <x> <z>   /follow <nama>   /pos
-/stop (jeda AI)   /resume   /monitor   /gui   /click <slot>   /close   /exit`;
+/stop (jeda AI)   /resume   /monitor   /gui   /click <slot>   /close   /dialog <nomor>   /exit`;
 
 function list(title, rows) {
   console.log(`${title} (${rows.length})`);
@@ -189,6 +195,8 @@ async function command(line) {
       if (!session || !Number.isInteger(Number(args[0]))) return console.log('pakai: /click <slot>');
       return session.monitor.click(Number(args[0]));
     case '/close': return session?.monitor.close();
+    // Works before joining too, since some dialogs block the join.
+    case '/dialog': return session ? session.dialogs.press(Number(args[0])) : log.info('Belum terhubung.');
     default:
   }
   if (offline()) return;

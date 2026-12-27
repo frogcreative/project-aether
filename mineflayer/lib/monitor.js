@@ -63,10 +63,6 @@ class LoginMonitor {
       this.note('resource pack', this.acceptPack ? 'diminta server, diterima' : 'diminta server');
       if (this.acceptPack) bot.acceptResourcePack();
     });
-    bot._client.on('show_dialog', (packet) => {
-      this.note('dialog', clip(JSON.stringify(packet), 500));
-      this.asks.add('Server menampilkan dialog. Bot belum bisa mengekliknya.');
-    });
   }
 
   fresh() { return Date.now() - this.joinedAt < 120000; }
@@ -79,7 +75,7 @@ class LoginMonitor {
     this.notes.push(line);
     if (this.notes.length > 40) this.notes.shift();
     console.log(`[MONITOR] ${line}`);
-    if (kind !== 'dialog' && HINT.test(clean)) this.asks.add(clip(clean, 200));
+    if (!kind.startsWith('dialog') && HINT.test(clean)) this.asks.add(clip(clean, 200));
   }
 
   onSpawn() {

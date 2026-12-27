@@ -1,4 +1,4 @@
-# Project Aether 0.7.0 (Mineflayer)
+# Project Aether 0.7.1 (Mineflayer)
 
 Semua fitur utama versi Go sudah dipindahkan ke sini. Butuh Node.js 22.13 atau lebih baru.
 
@@ -11,6 +11,7 @@ Semua fitur utama versi Go sudah dipindahkan ke sini. Butuh Node.js 22.13 atau l
 
 - Login otomatis: `/register <pw> <pw>` lalu `/login <pw>`. Jika server membalas bahwa `/register`
   hanya butuh satu password, bot mengulang dengan format itu.
+- Dialog AuthMe (register/login sebelum masuk dunia) diisi otomatis; dialog lain: `/dialog <nomor>`.
 - Monitor login: title, action bar, boss bar, menu, resource pack, permintaan server, alasan kick.
 - Chat: koordinat, ikut, stop dijawab langsung. Sisanya dijawab Groq.
 - Otonom (prioritas dari atas): bertahan/kabur, buka shelter, makan, pulang/bangun shelter saat
@@ -27,6 +28,6 @@ Semua fitur utama versi Go sudah dipindahkan ke sini. Butuh Node.js 22.13 atau l
 
 ## Belum ada
 
-Dialog server (hanya ditampilkan), captcha, smelting, bertani, memancing, peti, armor, pintu, tidur.
+Captcha, smelting, bertani, memancing, peti, armor, pintu, tidur.
 
 Lulus tes dengan bot tiruan, belum diuji dengan Mineflayer asli di server.

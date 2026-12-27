@@ -18,7 +18,9 @@ class Auth {
     this.log.info(`Mengirim /${command}.`);
   }
 
-  onJoin() {
+  // skip is true when the server already took the password through a dialog.
+  onJoin(skip = false) {
+    if (skip) return this.log.info('Login lewat dialog, perintah /register dan /login dilewati.');
     if (!this.password) return this.log.info('AUTH_PASSWORD kosong, login dilewati.');
     this.timers = [setTimeout(() => this.send('register'), 1500), setTimeout(() => this.send('login'), 3500)];
   }

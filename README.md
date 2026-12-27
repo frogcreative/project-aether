@@ -1,4 +1,4 @@
-# Project Aether 0.6.0
+# Project Aether 0.6.1
 
 Bot pemain Minecraft Bedrock: Go, Gophertunnel v1.64.1 (Bedrock 26.70), Groq, SQLite.
 Target server: **PaperMC + Geyser**.
@@ -9,6 +9,7 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
 
 ## Riwayat versi
 
+- **0.6.1**: bot Mineflayer otomatis mengirim `/register` lalu `/login` setiap kali masuk server.
 - **0.6.0**: bot baru berbasis Mineflayer di folder `mineflayer/` (tahap 1). Versi Go tetap ada
   sebagai cadangan.
 - **0.5.10**: saat server menarik bot, posisi yang dilaporkan bot dan posisi dari server ikut dicatat.

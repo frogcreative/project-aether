@@ -50,6 +50,21 @@ function walk(x, z) {
   bot.pathfinder.setGoal(new goals.GoalNearXZ(x, z, 1));
 }
 
+// Register then login on every join. AuthMe refuses the one that does not apply.
+function loginOnJoin(current) {
+  if (!config.password) return log('AUTH_PASSWORD kosong, login dilewati.');
+  const send = (command, label) => {
+    lastAuth = Date.now();
+    current.chat(command);
+    log(`Mengirim ${label}.`);
+  };
+  const timers = [
+    setTimeout(() => send(`/register ${config.password} ${config.password}`, '/register'), 1500),
+    setTimeout(() => send(`/login ${config.password}`, '/login'), 3500),
+  ];
+  current.once('end', () => timers.forEach(clearTimeout));
+}
+
 // AuthMe asks through system messages; player chat is never treated as a prompt.
 function authenticate(line) {
   if (!config.password || Date.now() - lastAuth < 5000) return;
@@ -96,6 +111,9 @@ function connect() {
     auth: 'offline',
   });
   bot.loadPlugin(pathfinder);
+  const current = bot;
+  // "once", because spawn also fires after a respawn.
+  current.once('spawn', () => loginOnJoin(current));
 
   bot.on('spawn', () => {
     const movements = new Movements(bot);

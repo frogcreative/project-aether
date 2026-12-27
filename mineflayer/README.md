@@ -1,4 +1,4 @@
-# Project Aether 0.6.1 (Mineflayer)
+# Project Aether 0.6.2 (Mineflayer)
 
 Tahap 1: connect, login AuthMe, `/walk`, `follow me`, stop, dan koordinat. Chat AI, kill aura,
 kerja (kayu, crafting, rumah), dan memori belum dipindahkan dari versi Go.

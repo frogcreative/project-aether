@@ -59,7 +59,7 @@ function loginOnJoin(current) {
     log(`Mengirim ${label}.`);
   };
   const timers = [
-    setTimeout(() => send(`/register ${config.password} ${config.password}`, '/register'), 1500),
+    setTimeout(() => send(`/register ${config.password}`, '/register'), 1500),
     setTimeout(() => send(`/login ${config.password}`, '/login'), 3500),
   ];
   current.once('end', () => timers.forEach(clearTimeout));
@@ -68,7 +68,7 @@ function loginOnJoin(current) {
 // AuthMe asks through system messages; player chat is never treated as a prompt.
 function authenticate(line) {
   if (!config.password || Date.now() - lastAuth < 5000) return;
-  if (line.includes('/register')) bot.chat(`/register ${config.password} ${config.password}`);
+  if (line.includes('/register')) bot.chat(`/register ${config.password}`);
   else if (line.includes('/login')) bot.chat(`/login ${config.password}`);
   else return;
   lastAuth = Date.now();

@@ -1,4 +1,4 @@
-# Project Aether 0.7.5
+# Project Aether 0.7.7
 
 Bot pemain Minecraft Bedrock: Go, Gophertunnel v1.64.1 (Bedrock 26.70), Groq, SQLite.
 Target server: **PaperMC + Geyser**.
@@ -9,6 +9,8 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
 
 ## Riwayat versi
 
+- **0.7.7**: `/diag` dan laporan otomatis saat bot tidak maju; tarikan server mencatat posisi asal.
+- **0.7.6**: bot tidak lagi tersangkut saat menempel dinding (lebar badan disamakan dengan server).
 - **0.7.5**: jeda gerak otomatis (ditarik balik, dialog, lobby) dihapus.
 - **0.7.4**: `JOIN_COMMANDS` untuk pindah dari lobby, bot diam selama menunggu, dan mulai segar
   setelah pindah server.

@@ -1,4 +1,4 @@
-# Project Aether 0.7.5 (Mineflayer)
+# Project Aether 0.7.7 (Mineflayer)
 
 Semua fitur utama versi Go sudah dipindahkan ke sini. Butuh Node.js 22.13 atau lebih baru.
 
@@ -23,7 +23,7 @@ Semua fitur utama versi Go sudah dipindahkan ke sini. Butuh Node.js 22.13 atau l
 ## Perintah terminal
 
     /help /status /connect /disconnect /chat <pesan> /goals /memory /inventory /errors
-    /walk <x> <y> <z>   /follow <nama>   /pos   /stop (jeda AI)   /resume
+    /walk <x> <y> <z>   /follow <nama>   /pos   /diag   /stop (jeda AI)   /resume
     /monitor   /gui   /click <slot> [kanan]   /use <1-9>   /close   /dialog <nomor>   /exit
 
 ## Menu server (chest GUI)

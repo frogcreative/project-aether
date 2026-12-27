@@ -11,6 +11,7 @@ const { LoginMonitor, pickItem } = require('../lib/monitor');
 const { plainText, safeChat, Logger } = require('../lib/util');
 const { validate, aimAtSpeaker } = require('../lib/planner');
 const { Dialogs } = require('../lib/dialog');
+const { Doctor } = require('../lib/diagnose');
 
 const quiet = { info() {}, error() {} };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -238,4 +239,17 @@ test('a restored session cancels the pending login commands', () => {
   auth.onLine('Logged-in due to Session Reconnection.');
   assert.strictEqual(sent.length, 1);
   assert.strictEqual(auth.timers.every((timer) => timer._destroyed), true);
+});
+
+test('a walk that goes nowhere produces one report', () => {
+  const { bot } = fakeBot();
+  bot.pathfinder.moving = true;
+  const doctor = new Doctor(bot);
+  doctor.tick();
+  doctor.pulled();
+  assert.strictEqual(doctor.watch('walk_to'), null);
+  const report = doctor.watch('walk_to');
+  assert.match(report, /DIAGNOSA GERAK/);
+  assert.match(report, /grass_block#, air/);
+  assert.strictEqual(doctor.watch('walk_to'), null);
 });

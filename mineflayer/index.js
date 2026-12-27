@@ -15,6 +15,7 @@ const { Brain } = require('./lib/brain');
 const { Auth } = require('./lib/auth');
 const { LoginMonitor } = require('./lib/monitor');
 const { Dialogs } = require('./lib/dialog');
+const { Doctor } = require('./lib/diagnose');
 const { version } = require('./package.json');
 
 const envFile = path.join(__dirname, '.env');
@@ -87,7 +88,13 @@ function connect() {
   const dialogs = new Dialogs({ client: bot._client, password: config.password, log,
     onNote: (kind, text) => monitor.note(kind, text), onAsk: (text) => monitor.asks.add(text) });
   bot._client.on('show_dialog', (packet) => brain.safely(() => dialogs.onShow(packet)));
-  const current = { bot, brain, auth, monitor, dialogs };
+  const doctor = new Doctor(bot);
+  bot.on('physicsTick', () => doctor.tick());
+  const watcher = setInterval(() => brain.safely(() => {
+    const report = doctor.watch(brain.current?.activity);
+    if (report) console.log(`[AETHER] Bot tidak maju.\n${report}`);
+  }), 10000);
+  const current = { bot, brain, auth, monitor, dialogs, doctor };
   session = current;
   const startedAt = Date.now();
   let joined = false;
@@ -103,6 +110,9 @@ function connect() {
     movements.allowParkour = false;
     movements.scafoldingBlocks = [];
     bot.pathfinder.setMovements(movements);
+    // The server's player box is a float 0.6 wide. At exactly 0.3 a bot touching a wall overlaps it
+    // by a hair and every later move is rejected (prismarine-physics issue 169).
+    bot.physics.playerHalfWidth = Math.fround(0.6) / 2 + 1e-6;
     if (joined) return brain.safely(() => brain.onRespawn());
     joined = true;
     log.info(`Masuk (Minecraft ${bot.version}). Posisi: ${brain.where()}`);
@@ -121,9 +131,10 @@ function connect() {
   bot._client.on('death_combat_event', (packet) => brain.safely(() => brain.onDeathMessage(packet.message)));
   // The server moved the bot: a teleport, or a rejected step.
   bot.on('forcedMove', () => brain.safely(() => {
+    const detail = doctor.pulled();
     if (Date.now() - pulled < 30000) return;
     pulled = Date.now();
-    log.info(`Server memindahkan bot ke ${brain.where()}`);
+    log.info(`Server memindahkan bot: ${detail}`);
   }));
   bot.on('kicked', (reason) => monitor.onKick(reason));
   bot.on('error', (err) => log.error(err.message));
@@ -131,6 +142,7 @@ function connect() {
     brain.safely(() => brain.stop());
     auth.stop();
     dialogs.stop();
+    clearInterval(watcher);
     joinTimers.forEach(clearTimeout);
     monitor.stop();
     if (session !== current) return;
@@ -149,7 +161,7 @@ function disconnect() {
 }
 
 const help = `/help /status /connect /disconnect /chat <pesan> /goals /memory /inventory /errors
-/walk <x> <y> <z> | /walk <x> <z>   /follow <nama>   /pos
+/walk <x> <y> <z> | /walk <x> <z>   /follow <nama>   /pos   /diag
 /stop (jeda AI)   /resume   /monitor   /gui   /click <slot> [kanan]   /use <1-9>   /close   /dialog <nomor>   /exit`;
 
 function list(title, rows) {
@@ -225,6 +237,7 @@ async function command(line) {
       if (paused) return console.log('AI sedang dijeda; /resume dulu.');
       return brain.obey(findPlayer(bot, args[0]).username, 'follow');
     case '/pos': return log.info(brain.where());
+    case '/diag': return console.log(session.doctor.report());
     case '/use': {
       const number = Number(args[0]);
       if (!Number.isInteger(number) || number < 1 || number > 9) return console.log('pakai: /use <1-9>');

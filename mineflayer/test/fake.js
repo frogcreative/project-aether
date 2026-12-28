@@ -13,11 +13,11 @@ class Vec3 {
 }
 
 const goal = (kind) => class { constructor(...args) { this.kind = kind; this.args = args; } };
-const goals = Object.fromEntries(['GoalNear', 'GoalNearXZ', 'GoalBlock', 'GoalFollow'].map((k) => [k, goal(k)]));
+const goals = Object.fromEntries(['GoalNear', 'GoalNearXZ', 'GoalBlock', 'GoalFollow', 'GoalGetToBlock', 'GoalCompositeAny'].map((k) => [k, goal(k)]));
 
 const NAMES = ['air', 'grass_block', 'stone', 'cobblestone', 'oak_log', 'oak_leaves', 'oak_planks', 'stick',
   'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_sword', 'dirt', 'apple', 'furnace', 'iron_ore', 'raw_iron',
-  'iron_ingot', 'stone_sword', 'lava'];
+  'iron_ingot', 'stone_sword', 'lava', 'oak_door', 'chest', 'torch', 'white_wool', 'white_bed', 'coal_ore', 'coal'];
 const RECIPES = {
   oak_planks: { use: { oak_log: 1 }, make: 4 },
   stick: { use: { oak_planks: 2 }, make: 4 },
@@ -27,15 +27,18 @@ const RECIPES = {
   stone_pickaxe: { use: { cobblestone: 3, stick: 2 }, make: 1, table: true },
   stone_sword: { use: { cobblestone: 2, stick: 1 }, make: 1, table: true },
   furnace: { use: { cobblestone: 8 }, make: 1, table: true },
+  oak_door: { use: { oak_planks: 6 }, make: 3, table: true },
+  chest: { use: { oak_planks: 8 }, make: 1, table: true },
 };
 
 function fakeBot() {
   const bot = new EventEmitter();
   const blocks = new Map();
   const bag = new Map();
+  const opened = new Set();
   const key = (p) => `${p.x},${p.y},${p.z}`;
   const nameAt = (p) => blocks.get(key(p)) ?? (p.y < 64 ? 'grass_block' : 'air');
-  const block = (p) => ({ name: nameAt(p), position: p, boundingBox: ['air', 'oak_leaves_x'].includes(nameAt(p)) ? 'empty' : 'block' });
+  const block = (p) => ({ name: nameAt(p), position: p, getProperties: () => ({ open: opened.has(key(p)) }), boundingBox: ['air', 'oak_leaves_x'].includes(nameAt(p)) ? 'empty' : 'block' });
   const change = (name, n) => bag.set(name, (bag.get(name) ?? 0) + n);
   const items = () => [...bag].filter(([, n]) => n > 0).map(([name, count], i) => ({ name, type: name, count, slot: 36 + i }));
 
@@ -56,6 +59,10 @@ function fakeBot() {
         const [x, y, z] = g.args;
         if (g.kind === 'GoalNearXZ') bot.entity.position = new Vec3(x + 0.5, 64, y + 0.5);
         else if (g.kind === 'GoalBlock') bot.entity.position = new Vec3(x + 0.5, y, z + 0.5);
+        else if (g.kind === 'GoalCompositeAny') {
+          const [bx, by, bz] = g.args[0][0].args;
+          bot.entity.position = new Vec3(bx - 0.5, by, bz + 0.5);
+        }
       },
     },
     blockAt: (p) => block(p.floored()),
@@ -67,14 +74,18 @@ function fakeBot() {
     },
     canDigBlock: (b) => b.name !== 'air',
     async dig(b) {
-      const drop = b.name === 'stone' ? 'cobblestone' : b.name;
+      const drop = { stone: 'cobblestone', coal_ore: 'coal' }[b.name] ?? b.name;
       blocks.delete(key(b.position));
       if (b.position.y < 64) blocks.set(key(b.position), 'air');
       change(drop, 1);
     },
     async equip(item) { bot.heldItem = item; },
     async consume() { change(bot.heldItem.name, -1); bot.food = 20; },
-    async lookAt() {},
+    async lookAt(p) { bot.looking = p; },
+    async activateBlock(b) {
+      bot.activated = [...(bot.activated ?? []), b.name];
+      if (!opened.delete(key(b.position))) opened.add(key(b.position));
+    },
     async placeBlock(against, face) {
       const p = against.position.offset(face.x, face.y, face.z);
       blocks.set(key(p), bot.heldItem.name);
@@ -97,7 +108,9 @@ function fakeBot() {
         .sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0] ?? null;
     },
     clearControlStates() {},
-    setControlState() {},
+    setControlState(control, on) {
+      if (control === 'forward' && on) bot.entity.position = new Vec3(bot.looking.x, bot.entity.position.y, bot.looking.z);
+    },
     activateItem() {},
     deactivateItem() {},
     async tossStack() {},

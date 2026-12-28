@@ -13,7 +13,8 @@ const rank = (items, kind) => Math.max(0, ...items.map((i) => {
   return rest.join('_') === kind ? RANK[tier] ?? 0 : 0;
 }));
 
-function nextMilestone({ items, canBreak, canBuild, canHunt, hasHouse, foods, blocked = new Set() }) {
+function nextMilestone({ items, canBreak, canBuild, canHunt, hasHouse, house = { door: true, bed: true, chest: true, lit: true },
+  foods, blocked = new Set() }) {
   const count = (match) => items.reduce((n, i) => n + ((typeof match === 'function' ? match(i.name) : i.name === match) ? i.count : 0), 0);
   const craft = (target, n = 1) => ({ type: 'craft', target, count: n });
   const wood = (planks) => {
@@ -49,6 +50,16 @@ function nextMilestone({ items, canBreak, canBuild, canHunt, hasHouse, foods, bl
     { id: 'cook_food', label: 'masak daging', need: canBreak && pick >= 1 && Boolean(raw),
       actions: () => [...cobble(8), ...wood(10), { type: 'smelt', target: raw, count: Math.min(8, count(raw)) }] },
     { id: 'build_house', label: 'bangun rumah', need: canBuild && !hasHouse, actions: () => [{ type: 'build', target: 'house' }] },
+    { id: 'house_door', label: 'pasang pintu rumah', need: canBuild && hasHouse && !house.door,
+      actions: () => [...wood(14), { type: 'door' }] },
+    { id: 'house_chest', label: 'pasang peti di rumah', need: canBuild && hasHouse && !house.chest,
+      actions: () => [...wood(16), { type: 'chest' }] },
+    { id: 'make_bed', label: 'bikin kasur', need: canBuild && canHunt && hasHouse && !house.bed,
+      actions: () => [{ type: 'wool' }, ...wood(12), { type: 'bed' }] },
+    { id: 'make_torches', label: 'bikin obor', need: canBreak && pick >= 1 && count('torch') < 8,
+      actions: () => [...mine('coal', 'coal', 4), ...wood(8), craft('torch', Math.max(1, 16 - count('torch')))] },
+    { id: 'light_home', label: 'terangi rumah', need: canBuild && hasHouse && !house.lit && count('torch') >= 5,
+      actions: () => [{ type: 'light' }] },
     { id: 'make_iron_pickaxe', label: 'bikin pickaxe besi', need: canBreak && pick === 2,
       actions: () => [...iron(3), ...wood(8), craft('iron_pickaxe')] },
     { id: 'make_iron_sword', label: 'bikin pedang besi', need: canBreak && pick >= 2 && sword < 3,

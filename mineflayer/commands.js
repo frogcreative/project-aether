@@ -9,6 +9,19 @@ const FOLLOW = /\b(?:follow|ikut|ikuti|ikutin) (?:me|aku|saya|gw|gue)\b|\b(?:fol
 
 const ACTIVITY = /\b(?:ngapain|lagi apa|tujuan(?:mu| kamu| lu| lo)|what are you doing)\b/;
 
+const ORE_WORDS = { stone: 'stone', batu: 'stone', coal: 'coal', batubara: 'coal', copper: 'copper', tembaga: 'copper',
+  iron: 'iron', besi: 'iron', lapis: 'lapis', gold: 'gold', emas: 'gold', redstone: 'redstone', diamond: 'diamond',
+  berlian: 'diamond' };
+const MINE = new RegExp(`\\b(?:mine|tambang|nambang|cari(?:in|kan)?) +(${Object.keys(ORE_WORDS).join('|')})\\b(?: +(\\d+))?`);
+
+// parseMine reads "mine iron 10" or "cariin diamond".
+function parseMine(message) {
+  const text = message.toLowerCase();
+  const match = text.match(MINE);
+  if (!match || /\b(?:jangan|stop|berhenti)\b/.test(text)) return null;
+  return { target: ORE_WORDS[match[1]], count: Math.min(64, Math.max(1, Number(match[2] ?? 8))) };
+}
+
 // quickCommand reads a chat message with or without the bot's name in it.
 function quickCommand(message, botName) {
   const text = message.toLowerCase()
@@ -46,4 +59,4 @@ function parseWalk(args) {
   return { x: Math.floor(numbers[0]), z: Math.floor(numbers.at(-1)) };
 }
 
-module.exports = { quickCommand, parseChat, parseWhisper, parseWalk };
+module.exports = { parseMine, quickCommand, parseChat, parseWhisper, parseWalk };

@@ -3,6 +3,8 @@
 const { findPlayer, horizontal } = require('./util');
 const { fight } = require('./combat');
 const { createWork } = require('./work');
+const { createBaritone } = require('./baritone');
+const { createHome } = require('./home');
 
 const PREY = new Set(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom']);
 const HOSTILE = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'skeleton', 'stray', 'bogged', 'creeper',
@@ -28,7 +30,7 @@ const RESOURCES = {
 };
 
 // Only terrain: the path finder never breaks anything that could be part of a build.
-const NATURAL = /^(dirt|grass_block|coarse_dirt|podzol|stone|deepslate|tuff|granite|diorite|andesite|gravel|sand|sandstone|netherrack|clay|snow|snow_block|short_grass|tall_grass|fern)$|_leaves$|_ore$/;
+const NATURAL = /^(dirt|grass_block|coarse_dirt|podzol|stone|deepslate|tuff|granite|diorite|andesite|gravel|sand|sandstone|netherrack|clay|snow|snow_block|short_grass|tall_grass|fern|calcite|dripstone_block|smooth_basalt|mud|moss_block)$|_leaves$|_ore$/;
 
 class Cancelled extends Error {}
 
@@ -65,6 +67,9 @@ function blueprint(kind) {
   roof.sort((a, b) => ring(b) - ring(a));
   return [...walls, ...roof];
 }
+
+const INDOORS = new Set(['go_home', 'sleep', 'eat', 'store', 'restock', 'door', 'bed', 'chest', 'light',
+  'wait', 'look_at', 'save_location', 'attack', 'leave_home']);
 
 const NEEDS = {
   wooden_pickaxe: { planks: 3, stick: 2 }, wooden_sword: { planks: 2, stick: 1 },
@@ -119,22 +124,33 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
       return false;
     });
 
-    async function travelDig(goal, ms) {
-      if (await tryTravel(goal, ms)) return;
+    // Lets the path finder dig natural terrain and pillar up, then puts the careful settings back.
+    async function withDigging(run) {
       const movements = bot.pathfinder.movements;
-      if (!allow.break || !movements) return travel(goal, ms);
-      const before = { canDig: movements.canDig, keep: movements.blocksCantBreak };
+      if (!allow.break || !movements) return run();
+      const before = { canDig: movements.canDig, keep: movements.blocksCantBreak, towers: movements.allow1by1towers,
+        scaffold: movements.scafoldingBlocks, think: bot.pathfinder.thinkTimeout };
       movements.canDig = true;
+      movements.allow1by1towers = true;
       movements.blocksCantBreak = new Set([...(before.keep ?? []),
         ...bot.registry.blocksArray.filter((b) => !NATURAL.test(b.name)).map((b) => b.id)]);
+      movements.scafoldingBlocks = (['dirt', 'cobblestone', 'cobbled_deepslate']
+        .map((n) => bot.registry.itemsByName[n]?.id).filter((id) => id !== undefined));
+      bot.pathfinder.thinkTimeout = 12000;
       bot.pathfinder.setMovements(movements);
       try {
-        await travel(goal, ms);
+        return await run();
       } finally {
-        movements.canDig = before.canDig;
-        movements.blocksCantBreak = before.keep;
+        Object.assign(movements, { canDig: before.canDig, blocksCantBreak: before.keep, allow1by1towers: before.towers,
+          scafoldingBlocks: before.scaffold });
+        bot.pathfinder.thinkTimeout = before.think;
         bot.pathfinder.setMovements(movements);
       }
+    }
+
+    async function travelDig(goal, ms) {
+      if (await tryTravel(goal, ms)) return;
+      await withDigging(() => travel(goal, ms));
     }
 
     let heading = Math.random() * Math.PI * 2;
@@ -197,7 +213,7 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
         const p = candidates(resource, skip);
         if (!p) {
           // No bare stone around: dig down to it instead of wandering.
-          if (kind === 'stone') return work().mine('stone', amount - (count(resource.drop) - base));
+          if (kind === 'stone') return miner().mine('stone', amount - (count(resource.drop) - base));
           if (Date.now() > deadline) {
             if (mined) return;
             throw new Error(`sudah keliling tapi belum ketemu ${kind}`);
@@ -285,9 +301,28 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
 
     const ensureTable = () => placeStation('crafting_table');
 
+    // At least n planks of one wood type, since most recipes will not mix them.
+    async function planksOf(n) {
+      const plank = (log) => log.replace(/^stripped_/, '').replace(/_(log|stem)$/, '_planks');
+      for (let round = 0; round < 24; round += 1) {
+        check();
+        const totals = {};
+        for (const i of items()) if (isPlanks(i.name)) totals[i.name] = (totals[i.name] ?? 0) + i.count;
+        const [best, have = 0] = Object.entries(totals).sort((a, b) => b[1] - a[1])[0] ?? [];
+        if (have >= n) return best;
+        const logs = items().filter((i) => isLog(i.name));
+        const log = logs.find((i) => plank(i.name) === best) ?? logs[0];
+        if (!log) throw new Error(`bahan kurang: butuh ${n} planks sejenis`);
+        await craftOne(plank(log.name));
+      }
+      throw new Error('gagal membuat planks');
+    }
+
     // Makes sure at least "want" of an item is carried, crafting the ingredients first.
     async function ensure(name, want) {
-      const have = () => count(name === 'planks' ? isPlanks : named(name));
+      const family = ['door', 'bed', 'chest'].includes(name);
+      const have = () => count(name === 'planks' ? isPlanks
+        : family ? (n) => n === name || n.endsWith(`_${name}`) : named(name));
       for (let rounds = 0; have() < want; rounds += 1) {
         check();
         if (rounds > 32) throw new Error(`gagal membuat ${name}`);
@@ -296,8 +331,16 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
           if (!wood) throw new Error('bahan kurang: butuh log');
           await craftOne(wood.name.replace(/^stripped_/, '').replace(/_(log|stem)$/, '_planks'));
         } else if (name === 'stick' || name === 'crafting_table') {
-          await ensure('planks', name === 'stick' ? 2 : 4);
+          if (name === 'stick') await ensure('planks', 2);
+          else await planksOf(4);
           await craftOne(name);
+        } else if (family) {
+          const table = await ensureTable();
+          const fleece = items().find((i) => i.name.endsWith('_wool') && count(named(i.name)) >= 3);
+          if (name === 'bed' && !fleece) throw new Error('bahan kurang: butuh 3 wol sewarna');
+          const wood = await planksOf({ door: 6, chest: 8, bed: 3 }[name]);
+          await craftOne(name === 'chest' ? 'chest'
+            : name === 'bed' ? fleece.name.replace(/_wool$/, '_bed') : wood.replace(/_planks$/, '_door'), table);
         } else if (NEEDS[name]) {
           const table = name === 'torch' ? null : await ensureTable();
           const needs = Object.entries(NEEDS[name]);
@@ -306,7 +349,8 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
             if (part !== 'planks' && part !== 'stick' && count(named(part)) < n) throw new Error(`bahan kurang: butuh ${n} ${part}`);
           }
           for (const [part, n] of [...needs].sort(([a]) => (a === 'stick' ? -1 : 1))) {
-            if (part === 'planks' || part === 'stick') await ensure(part, n);
+            if (part === 'stick') await ensure(part, n);
+            else if (part === 'planks') await planksOf(n);
           }
           await craftOne(name, table);
         } else {
@@ -440,8 +484,27 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
         items, count, placeStation, blockIds });
     }
 
+    function miner() {
+      return createBaritone({ bot, goals, Vec3, memory, dimension, avoid, check, sleep, tryTravel, travelDig, withDigging,
+        dig, equip, items, count, blockIds });
+    }
+
+    function house() {
+      return createHome({ bot, goals, Vec3, memory, dimension, check, sleep, travel, equip, items, ensure, foods: FOODS,
+        wanderStep, attack, collect });
+    }
+
     return {
-      mine: (a) => { permit(allow.break, 'menambang'); return work().mine(a.target, a.count); },
+      leave_home: () => house().leaveHome(),
+      go_home: () => house().goHome(),
+      door: () => { permit(allow.build, 'membangun'); return house().furnish('door', 'door'); },
+      bed: () => { permit(allow.build, 'membangun'); return house().furnish('bed', 'bed'); },
+      chest: () => { permit(allow.build, 'membangun'); return house().furnish('chest', 'chest'); },
+      light: () => { permit(allow.build, 'membangun'); return house().light(); },
+      wool: () => { permit(allow.hunt, 'berburu'); return house().wool(); },
+      store: () => house().store(),
+      restock: () => house().restock(),
+      mine: (a) => { permit(allow.break, 'menambang'); return miner().mine(a.target, a.count); },
       smelt: (a) => work().smelt(a.target, a.count),
       recover: (a) => work().recover(a.death),
       flee: (a) => work().flee(a.threats),
@@ -453,6 +516,7 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
       },
       follow_player: (a) => follow(a.target),
       go_to_location: async (a) => {
+        if (a.target === 'home') return house().goHome();
         const l = memory.location(a.target);
         if (!l || l.dim !== dimension()) throw new Error('lokasi tidak dikenal di dimensi ini');
         await travel(new goals.GoalBlock(Math.floor(l.x), Math.floor(l.y), Math.floor(l.z)), 180000);
@@ -481,6 +545,8 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
   return {
     async run(action, intent, signal) {
       const actions = session(signal);
+      // Everything done outdoors starts by going out through the door and closing it.
+      if (!INDOORS.has(action.type) && !(action.type === 'go_to_location' && action.target === 'home')) await actions.leave_home();
       if (!actions[action.type]) throw new Error(`kemampuan belum tersedia: ${action.type}`);
       log.info(`Aksi: ${action.type}${action.target ? ` ${action.target}` : ''}`);
       await actions[action.type](action, intent);

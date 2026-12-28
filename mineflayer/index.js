@@ -6,7 +6,7 @@ const readline = require('node:readline');
 const mineflayer = require('mineflayer');
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
-const { quickCommand, parseChat, parseWhisper, parseWalk } = require('./commands');
+const { quickCommand, parseChat, parseWhisper, parseWalk, parseMine } = require('./commands');
 const { Logger, findPlayer } = require('./lib/util');
 const { Memory } = require('./lib/memory');
 const { Personality } = require('./lib/personality');
@@ -166,7 +166,7 @@ function disconnect() {
 }
 
 const help = `/help /status /connect /disconnect /chat <pesan> /goals /memory /inventory /errors
-/walk <x> <y> <z> | /walk <x> <z>   /follow <nama>   /pos   /diag
+/walk <x> <y> <z> | /walk <x> <z>   /mine <ore> [jumlah]   /follow <nama>   /pos   /diag
 /stop (jeda AI)   /resume   /monitor   /gui   /click <slot> [kanan]   /use <1-9>   /close   /dialog <nomor>   /exit`;
 
 function list(title, rows) {
@@ -241,6 +241,13 @@ async function command(line) {
       if (!args[0] || !findPlayer(bot, args[0])) return console.log('pakai: /follow <nama pemain yang online>');
       if (paused) return console.log('AI sedang dijeda; /resume dulu.');
       return brain.obey(findPlayer(bot, args[0]).username, 'follow');
+    case '/mine': {
+      const order = parseMine(`mine ${args.join(' ')}`);
+      if (!order) return console.log('pakai: /mine <stone|coal|copper|iron|lapis|gold|redstone|diamond> [jumlah]');
+      if (paused) return console.log('AI sedang dijeda; /resume dulu.');
+      if (!brain.mineOrder(order.target, order.count)) return log.info('Ditolak: bot sedang sibuk atau menambang dimatikan.');
+      return console.log(`Oke, cari ${order.target} x${order.count}.`);
+    }
     case '/pos': return log.info(brain.where());
     case '/diag': return console.log(session.doctor.report());
     case '/use': {

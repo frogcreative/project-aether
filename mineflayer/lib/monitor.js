@@ -111,6 +111,7 @@ class LoginMonitor {
   }
 
   onWindow(window) {
+    if (this.bot.aetherBusy) return;
     // Crafting tables and furnaces are the bot's own work, not server menus.
     if (/crafting|furnace|smoker/.test(String(window.type ?? ''))) return;
     this.window = { id: window.id, title: plainText(window.title), source: window };

@@ -1,12 +1,13 @@
 'use strict';
 
 const { safeChat, clip, findPlayer, horizontal, plainText } = require('./util');
-const { quickCommand } = require('../commands');
 const { RULES, parseResponse, aimAtSpeaker, validate } = require('./planner');
 const { choose, plan } = require('./utility');
 const { createSkills, Cancelled, HOSTILE, FLEE_ONLY, FOODS } = require('./skills');
 const { nextMilestone } = require('./progression');
 const { weaponFor, cooldown, upgrade, canSee } = require('./combat');
+const { houseStatus, inside, surplus, wanted } = require('./home');
+const { quickCommand, parseMine } = require('../commands');
 
 // Neutral mobs that are fought only after they hit first.
 const PROVOKABLE = new Set(['enderman', 'piglin', 'zombified_piglin', 'polar_bear']);
@@ -21,7 +22,7 @@ const TASK_LIMIT = 300000;
 
 class Brain {
   constructor({ bot, goals, Vec3, memory, persona, llm, log, allow, planEveryMs = 180000, humanChat = false }) {
-    Object.assign(this, { bot, memory, persona, llm, log, allow, planEveryMs, humanChat });
+    Object.assign(this, { bot, Vec3, memory, persona, llm, log, allow, planEveryMs, humanChat });
     this.deathQueue = [];
     this.seenDrops = new Set();
     this.chatTimers = new Set();
@@ -164,7 +165,8 @@ class Brain {
     const p = this.bot.entity?.position;
     const details = {
       gather: `mengumpulkan ${action.target}`, craft: `membuat ${action.target}`, build: `selesai membangun ${action.target}`,
-      hunt: 'berburu hewan', mine: `menambang ${action.target}`, smelt: `melebur ${action.target}`, recover: 'kembali ke tempat mati', eat: 'makan', explore: p && `menjelajah sampai (${p.x.toFixed(0)}, ${p.z.toFixed(0)})`,
+      door: 'memasang pintu rumah', bed: 'memasang kasur', chest: 'memasang peti', light: 'menerangi rumah',
+      store: 'menyimpan barang di peti', hunt: 'berburu hewan', mine: `menambang ${action.target}`, smelt: `melebur ${action.target}`, recover: 'kembali ke tempat mati', eat: 'makan', explore: p && `menjelajah sampai (${p.x.toFixed(0)}, ${p.z.toFixed(0)})`,
     };
     if (!p || !details[action.type]) return;
     if (action.type === 'explore') this.persona.onDiscovery();
@@ -215,6 +217,8 @@ class Brain {
     const speaker = findPlayer(this.bot, name)?.entity;
     if (speaker && !this.current) this.bot.lookAt(speaker.position.offset(0, 1.6, 0))?.catch?.(() => {});
 
+    const order = parseMine(message);
+    if (order) return this.mineOrder(order.target, order.count, name);
     if (this.obey(name, quickCommand(message, this.bot.username))) return;
     if (!this.llm) {
       if (mentioned) this.say(name, 'Iya? Aku belum bisa ngobrol bebas, AI-ku belum aktif.');
@@ -247,6 +251,16 @@ class Brain {
       return false;
     }
     return true;
+  }
+
+  // Baritone style "#mine <ore>", asked for in chat or typed in the terminal.
+  mineOrder(target, count, from) {
+    this.restUntil = 0;
+    this.blocked.delete('mine_order');
+    const started = this.allow.break && this.begin({ goal: 'mine_order', reason: `menambang ${count} ${target}`,
+      priority: from ? PLAYER_PRIORITY : WALK_PRIORITY, from, limit: 900000, actions: [{ type: 'mine', target, count }] });
+    if (from) this.say(from, started ? `Oke, aku cari ${target} ${count}.` : 'Belum bisa nambang sekarang.');
+    return started;
   }
 
   walkOrder(x, z) {
@@ -412,8 +426,10 @@ class Brain {
 
   milestone(blocked = new Set()) {
     const home = this.memory.location('home');
+    const house = home?.note === 'house' && home.dim === this.dimension()
+      ? houseStatus(this.bot, this.Vec3, this.memory, home) : undefined;
     return nextMilestone({ items: this.carried(), foods: FOODS, blocked, canBreak: this.allow.break,
-      canBuild: this.allow.build && this.allow.break, canHunt: this.allow.hunt, hasHouse: home?.note === 'house' });
+      canBuild: this.allow.build && this.allow.break, canHunt: this.allow.hunt, hasHouse: home?.note === 'house', house });
   }
 
   // The newest death whose items can still be fetched.
@@ -450,13 +466,14 @@ class Brain {
       canHunt: this.allow.hunt,
       hasHome: Boolean(housed),
       hasCamp: Boolean(home),
-      atHome: Boolean(home) && horizontal(me, home) < (home.note === 'house' ? 3 : 1.5),
+      atHome: Boolean(home) && (home.note === 'house' ? inside(me, home) : horizontal(me, home) < 1.5),
       underground: this.dimension() === 0 && me.y < 50,
       health: this.bot.health,
       hunger: this.bot.food ?? 20,
       hasFood: items.some((i) => FOODS.includes(i.name)),
       canAskFood: now - this.lastAsk > 300000,
-      drops: items.length < 34 && Object.values(this.bot.entities)
+      // Not worth opening the door at night for.
+      drops: !(this.night() && inside(me, home)) && items.length < 34 && Object.values(this.bot.entities)
         .some((e) => e.name === 'item' && !this.seenDrops.has(e.id) && horizontal(me, e.position) <= 8),
       recover: Boolean(death),
       death,
@@ -466,12 +483,23 @@ class Brain {
       shelterClosed: false,
       shelterOpen: false,
       bedNear: false,
+      restock: false,
+      store: false,
       blocked,
     };
     if (s.atHome && home.note === 'shelter') {
       const door = this.bot.blockAt(me.floored().offset(0, 1, 1));
       s.shelterClosed = door?.boundingBox === 'block';
       s.shelterOpen = door?.boundingBox === 'empty';
+    }
+    const chest = home?.note === 'house'
+      && this.bot.blockAt(new this.Vec3(Math.floor(home.x) + 1, Math.floor(home.y), Math.floor(home.z) - 1))?.name === 'chest';
+    if (chest) {
+      const distance = horizontal(me, home);
+      const stored = JSON.parse(this.memory.getKV('chest') || '{}');
+      s.restock = distance < 96 && wanted(this.carried(), stored, FOODS).length > 0;
+      const extra = surplus(items, FOODS).length;
+      s.store = extra > 0 && ((items.length >= 30 && distance < 128) || (extra >= 4 && distance < 24));
     }
     if (s.atHome && s.night) {
       const beds = this.bot.registry.blocksArray.filter((b) => b.name.endsWith('_bed')).map((b) => b.id);

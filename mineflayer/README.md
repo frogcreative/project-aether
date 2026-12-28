@@ -1,4 +1,4 @@
-# Project Aether 0.8.0 (Mineflayer)
+# Project Aether 0.9.0 (Mineflayer)
 
 Versi Go (Bedrock) sudah tidak dilanjutkan; pengembangan ada di sini. Butuh Node.js 22.13 atau lebih baru.
 
@@ -32,7 +32,7 @@ Dihitung dari barang yang dimiliki, jadi setelah kehilangan barang bot mengulang
 sesuai. Tahap yang gagal diistirahatkan 2 menit dan bot mengerjakan tahap lain.
 
 1. Pickaxe kayu, lalu pickaxe, pedang, dan kapak batu.
-2. Stok makanan, masak daging, bangun rumah.
+2. Stok makanan, masak daging, bangun rumah, pintu, peti, kasur, obor.
 3. Pickaxe besi, pedang besi, perisai, armor besi.
 4. Pickaxe dan pedang diamond.
 
@@ -46,6 +46,32 @@ Tanya `aether lagi ngapain?` untuk tahu tujuan bot sekarang.
 - Creeper hanya dilawan dengan pedang/kapak minimal batu dan HP 16 ke atas, dengan pola pukul-mundur.
 - Kabur jika HP tipis, kalah jumlah, atau ada warden. Mob di balik tembok diabaikan.
 - Enderman dan piglin dilawan hanya jika menyerang duluan. Pemain tidak pernah dipukul.
+
+## Mining (ala Baritone `#mine`)
+
+    /mine diamond 5                      (terminal)
+    aether cariin diamond 5              (chat; juga: mine besi 10, nambang coal)
+
+Ore: stone, coal, copper, iron, lapis, gold, redstone, diamond.
+
+Bot memindai chunk yang termuat (radius 64), termasuk ore yang tertutup, memilih yang paling murah
+dijangkau, menggali ke sana, lalu mengulang. Jika tidak ada yang terlihat, ia membuat terowongan di
+ketinggian ore itu. Ini bukan mod Baritone, hanya perilakunya yang ditiru dengan mineflayer-pathfinder.
+
+Perilaku ini sama dengan X-ray: pakai hanya di server sendiri atau yang mengizinkan. Dengan
+anti-xray Paper (engine-mode 2) bot bisa mengejar ore palsu.
+
+## Patch 0.9.0
+
+- **Baru:** mining ala Baritone (menggantikan pencarian ore yang hanya melihat ore terbuka),
+  perintah `/mine` dan lewat chat, ore copper, lapis, gold, redstone.
+- **Baru:** pintu rumah (dibuka dan ditutup saat lewat), kasur (berburu domba untuk wol), peti
+  (simpan barang berlebih, ambil perlengkapan setelah mati), bikin obor dan terangi rumah.
+- **Diperbaiki:** resep pintu, peti, dan alat kayu memakai planks sejenis; tidak keluar rumah malam
+  hanya untuk memungut barang; menggali tidak dianggap tersangkut.
+- **Batasan:** hanya pintu rumahnya sendiri. Kalau ada crafting table atau furnace di posisi kasur
+  atau peti dalam rumah, pindahkan dulu. Posisi chest dan kasur tetap (rumah 5x5 buatan bot).
+- **Status:** 31 tes lulus dengan bot tiruan. **Belum diuji dengan Mineflayer asli di server.**
 
 ## Patch 0.8.0
 
@@ -73,7 +99,8 @@ item di hotbar, pakai `/use <1-9>`. Untuk server dengan lobby, isi juga `JOIN_CO
 
 ## Belum ada
 
-Captcha, bertani, memancing, peti, pintu, enchant, membuat kasur/busur/obor, Nether.
+Captcha, bertani, ternak, memancing, peti di luar rumah, pintu selain rumah sendiri, enchant,
+membuat busur, Nether.
 
 Urutan uji yang disarankan (server uji): ikuti dan chat, tebang kayu dan crafting, lawan zombie,
 `/kill` bot yang membawa barang, lalu biarkan menambang. Kirim output `/errors` dan `/goals` jika gagal.

@@ -265,7 +265,7 @@ const run = (brain, action) => brain.skills.run(action, { reason: 'tes' }, new A
 test('the roadmap moves from wood to stone to iron and skips blocked steps', () => {
   assert.strictEqual(roadmap([]).id, 'make_pickaxe');
   assert.strictEqual(roadmap([stack('wooden_pickaxe')]).id, 'stone_tools');
-  const stone = ['stone_pickaxe', 'stone_sword', 'stone_axe'].map((n) => stack(n)).concat(stack('bread', 8));
+  const stone = ['stone_pickaxe', 'stone_sword', 'stone_axe'].map((n) => stack(n)).concat(stack('bread', 8), stack('torch', 16));
   const step = roadmap(stone);
   assert.strictEqual(step.id, 'make_iron_pickaxe');
   assert.ok(step.actions.some((a) => a.type === 'mine' && a.target === 'iron'));
@@ -324,4 +324,61 @@ test('mining stops rather than dig next to lava', async () => {
   const before = bot.entity.position;
   await assert.rejects(run(brain, { type: 'mine', target: 'iron', count: 1 }), /tidak aman/);
   assert.strictEqual(bot.entity.position, before);
+});
+
+const { surplus, wanted, inside } = require('../lib/home');
+const { parseMine } = require('../commands');
+
+test('mine orders are read from chat', () => {
+  assert.deepStrictEqual(parseMine('aether cariin diamond 5'), { target: 'diamond', count: 5 });
+  assert.deepStrictEqual(parseMine('aether mine besi'), { target: 'iron', count: 8 });
+  assert.strictEqual(parseMine('aether jangan nambang besi'), null);
+});
+
+test('mining goes to a hidden ore found by scanning', async () => {
+  const { bot, blocks, bag, brain, change } = setup();
+  change('stone_pickaxe', 1);
+  blocks.set('20,50,20', 'coal_ore');
+  await run(brain, { type: 'mine', target: 'coal', count: 1 });
+  assert.strictEqual(bag.get('coal'), 1);
+  assert.strictEqual(blocks.get('20,50,20'), 'air');
+});
+
+test('the house gets a door and the bot closes it behind itself', async () => {
+  const { bot, blocks, brain, memory, change } = setup();
+  memory.saveLocation('home', 0, new Vec3(10.5, 64, 10.5), 'house');
+  change('oak_planks', 20);
+  assert.strictEqual(brain.milestone(new Set(['make_pickaxe', 'food_stock'])).id, 'house_door');
+  await run(brain, { type: 'door' });
+  assert.strictEqual(blocks.get('10,64,12'), 'oak_door');
+  assert.ok(inside(bot.entity.position, memory.location('home')));
+  bot.activated = [];
+  await run(brain, { type: 'leave_home' });
+  assert.ok(!inside(bot.entity.position, memory.location('home')));
+  assert.deepStrictEqual(bot.activated, ['oak_door', 'oak_door']);
+});
+
+test('surplus goes to the chest and lost gear comes back out', () => {
+  const items = [stack('wooden_sword'), stack('iron_sword'), stack('cobblestone', 100), stack('rotten_flesh', 3)];
+  const extra = surplus(items, ['bread']).map((e) => `${e.item.name}:${e.count}`).sort();
+  assert.deepStrictEqual(extra, ['cobblestone:36', 'rotten_flesh:3', 'wooden_sword:1']);
+  const fetch = wanted([], { stone_pickaxe: 1, iron_pickaxe: 1, bread: 40 }, ['bread']);
+  assert.deepStrictEqual(fetch, [{ name: 'iron_pickaxe', count: 1 }, { name: 'bread', count: 16 }]);
+});
+
+test('the chest is used without the menu monitor clicking in it', async () => {
+  const { bot, blocks, brain, memory, change } = setup();
+  memory.saveLocation('home', 0, new Vec3(10.5, 64, 10.5), 'house');
+  blocks.set('11,64,9', 'chest');
+  change('cobblestone', 100);
+  const moved = [];
+  let busy = false;
+  bot.openContainer = async () => {
+    busy = bot.aetherBusy;
+    return { containerItems: () => [], deposit: async (type, _meta, count) => moved.push([type, count]), close() {} };
+  };
+  await run(brain, { type: 'store' });
+  assert.deepStrictEqual(moved, [['cobblestone', 36]]);
+  assert.strictEqual(busy, true);
+  assert.strictEqual(bot.aetherBusy, false);
 });

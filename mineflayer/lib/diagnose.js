@@ -56,6 +56,7 @@ class Doctor {
     const previous = this.previous;
     this.previous = this.bot.entity.position.clone();
     const stuck = previous && WALKING.includes(activity) && this.bot.pathfinder.isMoving()
+      && !this.bot.pathfinder.isMining?.()
       && horizontal(previous, this.previous) < 1;
     if (!stuck || Date.now() - this.reportedAt < 60000) return null;
     this.reportedAt = Date.now();

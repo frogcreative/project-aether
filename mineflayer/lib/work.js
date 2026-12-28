@@ -1,109 +1,16 @@
 'use strict';
 
-// Longer jobs: mining, smelting, fetching dropped items, fleeing and sleeping.
+// Longer jobs: smelting, fetching dropped items, fleeing and sleeping.
 const { horizontal } = require('./util');
 
-const ORES = {
-  stone: { blocks: ['stone'], drop: 'cobblestone', depth: null, tool: /_pickaxe$/ },
-  coal: { blocks: ['coal_ore', 'deepslate_coal_ore'], drop: 'coal', depth: 48, tool: /_pickaxe$/ },
-  iron: { blocks: ['iron_ore', 'deepslate_iron_ore'], drop: 'raw_iron', depth: 16, tool: /^(stone|iron|diamond|netherite)_pickaxe$/ },
-  diamond: { blocks: ['diamond_ore', 'deepslate_diamond_ore'], drop: 'diamond', depth: -56, tool: /^(iron|diamond|netherite)_pickaxe$/ },
-};
 const COOKED = { raw_iron: 'iron_ingot', beef: 'cooked_beef', porkchop: 'cooked_porkchop', mutton: 'cooked_mutton',
   chicken: 'cooked_chicken', rabbit: 'cooked_rabbit' };
 // How many items one piece of fuel smelts.
 const FUELS = [[/^(coal|charcoal)$/, 8], [/_planks$/, 1.5], [/_(log|stem)$/, 1.5]];
-const NEIGHBOURS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 function createWork(ctx) {
-  const { bot, goals, Vec3, memory, dimension, avoid, check, sleep, travel, tryTravel, dig, equip,
-    items, count, placeStation, blockIds, travelDig } = ctx;
-  const nameAt = (p) => bot.blockAt(p)?.name ?? '';
-  const liquid = (p) => ['water', 'lava'].includes(nameAt(p));
-  const near = (p, offsets, match) => offsets.some(([x, y, z]) => match(p.offset(x, y, z)));
-  const exposed = (p) => near(p, NEIGHBOURS, (q) => /^(cave_)?air$/.test(nameAt(q)));
+  const { bot, goals, memory, dimension, check, sleep, travel, tryTravel, items, count, placeStation, blockIds, travelDig } = ctx;
   const has = (name) => count((n) => n === name);
-
-  async function mine(kind, amount) {
-    const ore = ORES[kind];
-    if (!ore) throw new Error(`belum bisa menambang ${kind}`);
-    const base = has(ore.drop);
-    const skip = new Set();
-    // The way in is remembered, so an interrupted trip can still climb out later.
-    const start = bot.entity.position.floored();
-    if (start.y >= 50) memory.saveLocation('mine_entrance', dimension(), start, 'mulut tambang');
-    const saved = memory.location('mine_entrance');
-    const entrance = saved && saved.dim === dimension() && horizontal(saved, start) < 96
-      ? new Vec3(Math.floor(saved.x), Math.floor(saved.y), Math.floor(saved.z)) : start;
-    const climb = async () => {
-      if (entrance.y - bot.entity.position.y > 4) await travelDig(new goals.GoalNear(entrance.x, entrance.y, entrance.z, 2), 90000);
-    };
-    const deadline = Date.now() + 480000;
-    const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-    let dir = Math.floor(Math.random() * 4);
-    let turns = 0;
-    let steps = 0;
-    try {
-      while (has(ore.drop) - base < amount) {
-        check();
-        if (Date.now() > deadline) throw new Error(`terlalu lama menambang ${kind}`);
-        if (bot.health < 10) throw new Error('darah menipis, berhenti menambang');
-        if (!items().some((i) => ore.tool.test(i.name))) throw new Error(`pickaxe belum cukup untuk ${kind}`);
-
-        // Only ores that show a face are taken, as a player would see them.
-        const seen = bot.findBlocks({ matching: blockIds((n) => ore.blocks.includes(n)), maxDistance: 8, count: 32 })
-          .find((p) => !skip.has(p.toString()) && exposed(p) && !near(p, NEIGHBOURS, liquid));
-        if (seen) {
-          skip.add(seen.toString());
-          if (await tryTravel(new goals.GoalNear(seen.x, seen.y, seen.z, 3), 15000)) {
-            try {
-              await dig(seen);
-              await tryTravel(new goals.GoalNear(seen.x, seen.y, seen.z, 1), 4000);
-              await sleep(400);
-            } catch (err) { check(); }
-          }
-          continue;
-        }
-
-        const feet = bot.entity.position.floored();
-        const down = ore.depth === null || feet.y > ore.depth ? -1 : 0;
-        const next = feet.offset(dirs[dir][0], down, dirs[dir][1]);
-        const open = down ? [next.offset(0, 2, 0), next.offset(0, 1, 0), next] : [next.offset(0, 1, 0), next];
-        const danger = open.some((p) => liquid(p) || near(p, NEIGHBOURS, liquid) || avoid.some((d) => horizontal(d, p) < 4))
-          || bot.blockAt(next.offset(0, -1, 0))?.boundingBox !== 'block';
-        let moved = false;
-        if (!danger) {
-          try {
-            for (const p of open) {
-              // Gravel and sand can fall back in, so check again.
-              for (let n = 0; n < 4 && bot.blockAt(p)?.boundingBox === 'block'; n += 1) await dig(p);
-            }
-            moved = await tryTravel(new goals.GoalBlock(next.x, next.y, next.z), 8000);
-          } catch (err) { check(); }
-        }
-        if (!moved) {
-          dir = (dir + 1) % 4;
-          if ((turns += 1) > 12) throw new Error('jalur tambang tidak aman');
-          await sleep(300);
-          continue;
-        }
-        turns = 0;
-        steps += 1;
-        const torch = items().find((i) => i.name === 'torch');
-        if (torch && steps % 8 === 0) {
-          try {
-            await equip(torch);
-            await bot.placeBlock(bot.blockAt(next.offset(0, -1, 0)), new Vec3(0, 1, 0));
-          } catch (err) { check(); }
-        }
-      }
-    } catch (err) {
-      check();
-      await climb().catch(() => {});
-      throw err;
-    }
-    await climb();
-  }
 
   async function smelt(input, amount) {
     const output = COOKED[input];
@@ -196,7 +103,7 @@ function createWork(ctx) {
     }
   }
 
-  return { mine, smelt, recover, flee, sleepInBed };
+  return { smelt, recover, flee, sleepInBed };
 }
 
-module.exports = { createWork, ORES, COOKED };
+module.exports = { createWork, COOKED };

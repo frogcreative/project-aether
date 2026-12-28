@@ -18,6 +18,8 @@ function choose(s, traits) {
   consider(s.night && !s.hasHome && s.canBuild && !s.underground, 'build_shelter', 72);
   consider(s.hunger <= 14 && !s.hasFood && s.canHunt, 'hunt', 68);
   consider(s.hunger <= 7 && !s.hasFood && s.canAskFood, 'ask_food', 62);
+  consider(s.restock && day, 'restock', 60);
+  consider(s.store, 'store', 52);
   consider(s.drops, 'collect_drops', 50);
   // At night, stay put unless the bot is already below ground.
   if (s.milestone) consider(day || s.underground || !s.hasHome, s.milestone.id, 46);
@@ -35,7 +37,9 @@ function plan(choice, s) {
     recover_items: [[{ type: 'recover', death: s.death }], 'ambil barang yang jatuh waktu mati'],
     sleep: [[{ type: 'sleep' }], 'tidur sampai pagi'],
     hunt: [[{ type: 'hunt', count: 2 }, { type: 'eat' }], 'makanan habis'],
-    go_home: [[{ type: 'go_to_location', target: 'home' }], 'malam tiba'],
+    go_home: [[{ type: 'go_home' }], 'malam tiba'],
+    restock: [[{ type: 'restock' }], 'ambil perlengkapan dari peti'],
+    store: [[{ type: 'store' }], 'simpan barang di peti'],
     reseal_shelter: [[{ type: 'build', target: 'shelter' }], 'butuh tempat aman untuk malam'],
     build_shelter: [[{ type: 'build', target: 'shelter' }], 'butuh tempat aman untuk malam'],
     open_shelter: [[{ type: 'open_shelter' }], 'sudah pagi'],

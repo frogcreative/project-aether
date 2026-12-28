@@ -253,3 +253,75 @@ test('a walk that goes nowhere produces one report', () => {
   assert.match(report, /grass_block#, air/);
   assert.strictEqual(doctor.watch('walk_to'), null);
 });
+
+const { nextMilestone } = require('../lib/progression');
+const { fight, cooldown, canSee } = require('../lib/combat');
+
+const stack = (name, count = 1) => ({ name, count });
+const roadmap = (items, extra = {}) => nextMilestone({ items, canBreak: true, canBuild: true, canHunt: true,
+  hasHouse: true, foods: ['bread'], ...extra });
+const run = (brain, action) => brain.skills.run(action, { reason: 'tes' }, new AbortController().signal);
+
+test('the roadmap moves from wood to stone to iron and skips blocked steps', () => {
+  assert.strictEqual(roadmap([]).id, 'make_pickaxe');
+  assert.strictEqual(roadmap([stack('wooden_pickaxe')]).id, 'stone_tools');
+  const stone = ['stone_pickaxe', 'stone_sword', 'stone_axe'].map((n) => stack(n)).concat(stack('bread', 8));
+  const step = roadmap(stone);
+  assert.strictEqual(step.id, 'make_iron_pickaxe');
+  assert.ok(step.actions.some((a) => a.type === 'mine' && a.target === 'iron'));
+  assert.ok(step.actions.some((a) => a.type === 'smelt'));
+  assert.notStrictEqual(roadmap(stone, { blocked: new Set(['make_iron_pickaxe']) }).id, 'make_iron_pickaxe');
+});
+
+test('after dying the bot goes back for its items', async () => {
+  const { bot, bag, brain, change } = setup();
+  change('stone_sword', 1);
+  bot.entity.position = new Vec3(20, 64, 20);
+  brain.track();
+  brain.onDeath();
+  bag.clear();
+  bot.entity.position = new Vec3(0, 64, 0);
+  brain.onRespawn();
+  brain.deathQueue[0].after = 0;
+  bot.entities[7] = { id: 7, name: 'item', position: new Vec3(20, 64, 20) };
+  brain.decide();
+  assert.strictEqual(brain.current.intent.goal, 'recover_items');
+  brain.abort('cancelled', '');
+  change('stone_sword', 1);
+  assert.strictEqual(brain.pendingDeath(), null);
+});
+
+test('items lost in lava are not chased', async () => {
+  const { bot, brain } = setup();
+  await run(brain, { type: 'recover', death: { cause: 'death.attack.lava Aether', position: new Vec3(50, 64, 0), inventory: {} } });
+  assert.strictEqual(bot.entity.position.x, 0);
+});
+
+test('a fight ends with the mob dead, and walls hide mobs', async () => {
+  const { bot, blocks, brain } = setup();
+  const zombie = { id: 4, name: 'zombie', type: 'hostile', position: new Vec3(2, 64, 0) };
+  bot.entities[4] = zombie;
+  await fight({ bot, goals, check() {}, sleep: async () => {}, equip: async () => {} }, zombie);
+  assert.deepStrictEqual(bot.hits, ['zombie']);
+  assert.ok(cooldown('iron_axe') > cooldown('iron_sword'));
+  bot.entities[5] = { id: 5, name: 'zombie', type: 'hostile', position: new Vec3(4, 64, 0) };
+  blocks.set('2,65,0', 'stone');
+  assert.strictEqual(canSee(bot, bot.entities[5]), false);
+  assert.strictEqual(brain.threats(10).length, 0);
+});
+
+test('smelting turns raw iron into ingots', async () => {
+  const { bag, brain, change } = setup();
+  change('raw_iron', 3); change('cobblestone', 8); change('oak_planks', 8);
+  await run(brain, { type: 'smelt', target: 'raw_iron', count: 3 });
+  assert.strictEqual(bag.get('iron_ingot'), 3);
+});
+
+test('mining stops rather than dig next to lava', async () => {
+  const { bot, blocks, brain, change } = setup();
+  change('stone_pickaxe', 1);
+  for (let x = -2; x <= 2; x += 1) for (let z = -2; z <= 2; z += 1) blocks.set(`${x},62,${z}`, 'lava');
+  const before = bot.entity.position;
+  await assert.rejects(run(brain, { type: 'mine', target: 'iron', count: 1 }), /tidak aman/);
+  assert.strictEqual(bot.entity.position, before);
+});

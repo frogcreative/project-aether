@@ -1,6 +1,8 @@
 'use strict';
 
 const { findPlayer, horizontal } = require('./util');
+const { fight } = require('./combat');
+const { createWork } = require('./work');
 
 const PREY = new Set(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom']);
 const HOSTILE = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'skeleton', 'stray', 'bogged', 'creeper',
@@ -9,8 +11,8 @@ const HOSTILE = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'skelet
   'zoglin', 'piglin_brute', 'breeze', 'creaking']);
 // Worse to stand and hit than to run from.
 const FLEE_ONLY = new Set(['creeper', 'warden']);
-const FOODS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'cooked_rabbit', 'bread',
-  'apple', 'carrot', 'beef', 'porkchop', 'mutton', 'rabbit', 'melon_slice', 'sweet_berries', 'potato', 'chicken'];
+const FOODS = ['baked_potato', 'cooked_cod', 'cooked_salmon', 'cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'cooked_rabbit', 'bread',
+  'apple', 'carrot', 'beef', 'porkchop', 'mutton', 'rabbit', 'melon_slice', 'sweet_berries', 'potato', 'chicken', 'golden_apple'];
 const TIERS = ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden'];
 
 const isLog = (n) => /_(log|stem)$/.test(n) && !/^(mushroom|pumpkin|melon)_/.test(n) && !/^attached_/.test(n);
@@ -25,6 +27,9 @@ const RESOURCES = {
   coal: { block: named('coal_ore', 'deepslate_coal_ore'), drop: named('coal') },
 };
 
+// Only terrain: the path finder never breaks anything that could be part of a build.
+const NATURAL = /^(dirt|grass_block|coarse_dirt|podzol|stone|deepslate|tuff|granite|diorite|andesite|gravel|sand|sandstone|netherrack|clay|snow|snow_block|short_grass|tall_grass|fern)$|_leaves$|_ore$/;
+
 class Cancelled extends Error {}
 
 function bestTool(items, suffix) {
@@ -37,7 +42,7 @@ function bestTool(items, suffix) {
 
 const toolFor = (block) => {
   if (isLog(block) || isPlanks(block) || block === 'crafting_table') return 'axe';
-  if (/stone|_ore$|deepslate/.test(block)) return 'pickaxe';
+  if (/stone|_ore$|deepslate|granite|diorite|andesite|tuff|netherrack|furnace/.test(block)) return 'pickaxe';
   if (['dirt', 'grass_block', 'sand', 'gravel'].includes(block)) return 'shovel';
   return null;
 };
@@ -61,7 +66,16 @@ function blueprint(kind) {
   return [...walls, ...roof];
 }
 
-function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }) {
+const NEEDS = {
+  wooden_pickaxe: { planks: 3, stick: 2 }, wooden_sword: { planks: 2, stick: 1 },
+  stone_pickaxe: { cobblestone: 3, stick: 2 }, stone_sword: { cobblestone: 2, stick: 1 }, stone_axe: { cobblestone: 3, stick: 2 },
+  furnace: { cobblestone: 8 }, torch: { coal: 1, stick: 1 }, shield: { planks: 6, iron_ingot: 1 },
+  iron_pickaxe: { iron_ingot: 3, stick: 2 }, iron_sword: { iron_ingot: 2, stick: 1 },
+  iron_helmet: { iron_ingot: 5 }, iron_chestplate: { iron_ingot: 8 }, iron_leggings: { iron_ingot: 7 }, iron_boots: { iron_ingot: 4 },
+  diamond_pickaxe: { diamond: 3, stick: 2 }, diamond_sword: { diamond: 2, stick: 1 },
+};
+
+function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, seenDrops = new Set() }) {
   const items = () => bot.inventory.items();
   const count = (match) => items().reduce((n, i) => n + (match(i.name) ? i.count : 0), 0);
   const nameAt = (p) => bot.blockAt(p)?.name ?? '';
@@ -104,6 +118,24 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }
       if (err instanceof Cancelled) throw err;
       return false;
     });
+
+    async function travelDig(goal, ms) {
+      if (await tryTravel(goal, ms)) return;
+      const movements = bot.pathfinder.movements;
+      if (!allow.break || !movements) return travel(goal, ms);
+      const before = { canDig: movements.canDig, keep: movements.blocksCantBreak };
+      movements.canDig = true;
+      movements.blocksCantBreak = new Set([...(before.keep ?? []),
+        ...bot.registry.blocksArray.filter((b) => !NATURAL.test(b.name)).map((b) => b.id)]);
+      bot.pathfinder.setMovements(movements);
+      try {
+        await travel(goal, ms);
+      } finally {
+        movements.canDig = before.canDig;
+        movements.blocksCantBreak = before.keep;
+        bot.pathfinder.setMovements(movements);
+      }
+    }
 
     let heading = Math.random() * Math.PI * 2;
     async function wanderStep() {
@@ -164,6 +196,8 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }
         check();
         const p = candidates(resource, skip);
         if (!p) {
+          // No bare stone around: dig down to it instead of wandering.
+          if (kind === 'stone') return work().mine('stone', amount - (count(resource.drop) - base));
           if (Date.now() > deadline) {
             if (mined) return;
             throw new Error(`sudah keliling tapi belum ketemu ${kind}`);
@@ -186,36 +220,15 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }
 
     async function collect() {
       const drops = Object.values(bot.entities)
-        .filter((e) => e.name === 'item' && horizontal(e.position, bot.entity.position) <= 12);
+        .filter((e) => e.name === 'item' && !seenDrops.has(e.id) && horizontal(e.position, bot.entity.position) <= 12);
       for (const drop of drops.slice(0, 10)) {
         const p = drop.position;
+        seenDrops.add(drop.id);
         await tryTravel(new goals.GoalNear(p.x, p.y, p.z, 1), 5000);
       }
     }
 
-    // Approaches and hits an entity until it is gone.
-    async function attack(entity, ms, minHealth = 0) {
-      const deadline = Date.now() + ms;
-      let chasing = false;
-      while (bot.entities[entity.id] && Date.now() < deadline) {
-        check();
-        if (minHealth && bot.health < minHealth) throw new Error('mundur dari pertarungan');
-        if (bot.entity.position.distanceTo(entity.position) > 3) {
-          if (!chasing) bot.pathfinder.setGoal(new goals.GoalFollow(entity, 2), true);
-          chasing = true;
-        } else {
-          if (chasing) bot.pathfinder.setGoal(null);
-          chasing = false;
-          await equip(bestTool(items(), 'sword') ?? bestTool(items(), 'axe'));
-          await bot.lookAt(entity.position.offset(0, 0.6, 0));
-          check();
-          bot.attack(entity);
-        }
-        await sleep(600);
-      }
-      if (chasing) bot.pathfinder.setGoal(null);
-      if (bot.entities[entity.id]) throw new Error('target tidak kunjung kalah');
-    }
+    const attack = (entity, ms, minHealth = 0) => fight({ bot, goals, check, sleep, equip }, entity, { ms, minHealth });
 
     async function hunt(amount) {
       const deadline = Date.now() + 120000;
@@ -237,7 +250,9 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }
     }
 
     async function eat() {
-      const food = FOODS.map((name) => items().find((i) => i.name === name)).find(Boolean);
+      // Save the golden apple for emergencies.
+      const order = bot.health < 8 ? ['golden_apple', ...FOODS] : FOODS;
+      const food = order.map((name) => items().find((i) => i.name === name)).find(Boolean);
       if (!food) throw new Error('tidak ada makanan');
       await equip(food);
       await bot.consume();
@@ -268,20 +283,7 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }
       check();
     }
 
-    async function ensureTable() {
-      let table = bot.findBlock({ matching: blockIds(named('crafting_table')), maxDistance: 16 });
-      if (table) {
-        await travel(new goals.GoalNear(table.position.x, table.position.y, table.position.z, 2), 20000);
-        return table;
-      }
-      await ensure('crafting_table', 1);
-      const spot = tableSpot();
-      if (!spot) throw new Error('tidak ada tempat untuk crafting table');
-      await equip(items().find((i) => i.name === 'crafting_table'));
-      await place(spot.offset(0, -1, 0), new Vec3(0, 1, 0));
-      table = bot.blockAt(spot);
-      return table;
-    }
+    const ensureTable = () => placeStation('crafting_table');
 
     // Makes sure at least "want" of an item is carried, crafting the ingredients first.
     async function ensure(name, want) {
@@ -296,13 +298,15 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }
         } else if (name === 'stick' || name === 'crafting_table') {
           await ensure('planks', name === 'stick' ? 2 : 4);
           await craftOne(name);
-        } else if (['wooden_pickaxe', 'wooden_sword', 'stone_pickaxe'].includes(name)) {
-          const table = await ensureTable();
-          await ensure('stick', name === 'wooden_sword' ? 1 : 2);
-          if (name === 'stone_pickaxe') {
-            if (count(named('cobblestone')) < 3) throw new Error('bahan kurang: butuh 3 cobblestone');
-          } else {
-            await ensure('planks', name === 'wooden_sword' ? 2 : 3);
+        } else if (NEEDS[name]) {
+          const table = name === 'torch' ? null : await ensureTable();
+          const needs = Object.entries(NEEDS[name]);
+          // Raw materials first, so a missing one fails before wood is spent.
+          for (const [part, n] of needs) {
+            if (part !== 'planks' && part !== 'stick' && count(named(part)) < n) throw new Error(`bahan kurang: butuh ${n} ${part}`);
+          }
+          for (const [part, n] of [...needs].sort(([a]) => (a === 'stick' ? -1 : 1))) {
+            if (part === 'planks' || part === 'stick') await ensure(part, n);
           }
           await craftOne(name, table);
         } else {
@@ -311,6 +315,21 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }
           await craftOne(name, small ? null : await ensureTable());
         }
       }
+    }
+
+    // A crafting table or furnace: reuse one nearby, otherwise craft and place it.
+    async function placeStation(name) {
+      const found = bot.findBlock({ matching: blockIds(named(name)), maxDistance: 16 });
+      if (found) {
+        await travel(new goals.GoalNear(found.position.x, found.position.y, found.position.z, 2), 20000);
+        return found;
+      }
+      await ensure(name, 1);
+      const spot = tableSpot();
+      if (!spot) throw new Error(`tidak ada tempat untuk ${name}`);
+      await equip(items().find((i) => i.name === name));
+      await place(spot.offset(0, -1, 0), new Vec3(0, 1, 0));
+      return bot.blockAt(spot);
     }
 
     async function craft(target, amount) {
@@ -416,7 +435,17 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }
       bot.pathfinder.setGoal(null);
     }
 
+    function work() {
+      return createWork({ bot, goals, Vec3, memory, dimension, avoid, check, sleep, travel, tryTravel, travelDig, dig, equip,
+        items, count, placeStation, blockIds });
+    }
+
     return {
+      mine: (a) => { permit(allow.break, 'menambang'); return work().mine(a.target, a.count); },
+      smelt: (a) => work().smelt(a.target, a.count),
+      recover: (a) => work().recover(a.death),
+      flee: (a) => work().flee(a.threats),
+      sleep: () => work().sleepInBed(),
       walk_to: (a) => travel(new goals.GoalNearXZ(Math.floor(a.x), Math.floor(a.z), 1), 300000),
       explore: async () => {
         const end = Date.now() + 60000;
@@ -441,7 +470,7 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log }
       craft: (a) => craft(a.target, a.count),
       build: (a) => { permit(allow.build && allow.break, 'membangun'); return build(a.target); },
       open_shelter: () => { permit(allow.break, 'menambang'); return openShelter(); },
-      attack: (a) => (bot.entities[a.entity.id] ? attack(a.entity, 30000, 8) : null),
+      attack: (a) => (bot.entities[a.entity.id] ? attack(a.entity, 30000, a.minHealth ?? 6) : null),
     };
   }
 

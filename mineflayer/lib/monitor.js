@@ -111,6 +111,8 @@ class LoginMonitor {
   }
 
   onWindow(window) {
+    // Crafting tables and furnaces are the bot's own work, not server menus.
+    if (/crafting|furnace|smoker/.test(String(window.type ?? ''))) return;
     this.window = { id: window.id, title: plainText(window.title), source: window };
     // Many menu plugins fill the chest after opening it, so read it a little later.
     this.timers.push(setTimeout(() => this.handleMenu(window.id), this.delay));

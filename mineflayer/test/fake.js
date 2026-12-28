@@ -16,7 +16,8 @@ const goal = (kind) => class { constructor(...args) { this.kind = kind; this.arg
 const goals = Object.fromEntries(['GoalNear', 'GoalNearXZ', 'GoalBlock', 'GoalFollow'].map((k) => [k, goal(k)]));
 
 const NAMES = ['air', 'grass_block', 'stone', 'cobblestone', 'oak_log', 'oak_leaves', 'oak_planks', 'stick',
-  'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_sword', 'dirt', 'apple'];
+  'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_sword', 'dirt', 'apple', 'furnace', 'iron_ore', 'raw_iron',
+  'iron_ingot', 'stone_sword', 'lava'];
 const RECIPES = {
   oak_planks: { use: { oak_log: 1 }, make: 4 },
   stick: { use: { oak_planks: 2 }, make: 4 },
@@ -24,6 +25,8 @@ const RECIPES = {
   wooden_pickaxe: { use: { oak_planks: 3, stick: 2 }, make: 1, table: true },
   wooden_sword: { use: { oak_planks: 2, stick: 1 }, make: 1, table: true },
   stone_pickaxe: { use: { cobblestone: 3, stick: 2 }, make: 1, table: true },
+  stone_sword: { use: { cobblestone: 2, stick: 1 }, make: 1, table: true },
+  furnace: { use: { cobblestone: 8 }, make: 1, table: true },
 };
 
 function fakeBot() {
@@ -34,7 +37,7 @@ function fakeBot() {
   const nameAt = (p) => blocks.get(key(p)) ?? (p.y < 64 ? 'grass_block' : 'air');
   const block = (p) => ({ name: nameAt(p), position: p, boundingBox: ['air', 'oak_leaves_x'].includes(nameAt(p)) ? 'empty' : 'block' });
   const change = (name, n) => bag.set(name, (bag.get(name) ?? 0) + n);
-  const items = () => [...bag].filter(([, n]) => n > 0).map(([name, count], i) => ({ name, count, slot: 36 + i }));
+  const items = () => [...bag].filter(([, n]) => n > 0).map(([name, count], i) => ({ name, type: name, count, slot: 36 + i }));
 
   Object.assign(bot, {
     username: 'Aether', health: 20, food: 20, entities: {}, players: {}, said: [], hits: [],
@@ -94,6 +97,20 @@ function fakeBot() {
         .sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0] ?? null;
     },
     clearControlStates() {},
+    setControlState() {},
+    activateItem() {},
+    deactivateItem() {},
+    async tossStack() {},
+    async openFurnace() {
+      let input = null;
+      return {
+        async putFuel() {},
+        async putInput(type, _meta, n) { input = { name: type, count: n }; change(type, -n); },
+        outputItem: () => input && { count: input.count },
+        async takeOutput() { change('iron_ingot', input.count); input = null; },
+        close() {},
+      };
+    },
     stopDigging() {},
   });
   return { bot, blocks, bag, change, key };

@@ -16,6 +16,7 @@ test('quick commands', () => {
     'aether kenapa kamu diam aja': null,
     'aether pergi ke koordinat 1 2': null,
     'aether halo': null,
+    'aether lagi ngapain?': 'activity',
   };
   for (const [message, want] of Object.entries(cases)) {
     assert.strictEqual(quickCommand(message, 'Aether'), want, message);

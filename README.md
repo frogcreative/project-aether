@@ -1,4 +1,7 @@
-# Project Aether 0.7.7
+# Project Aether 0.8.0
+
+> **Versi Go (Bedrock) sudah tidak dilanjutkan.** Pengembangan sekarang di folder `mineflayer/`
+> (Java). Bagian di bawah riwayat versi adalah dokumentasi lama versi Go.
 
 Bot pemain Minecraft Bedrock: Go, Gophertunnel v1.64.1 (Bedrock 26.70), Groq, SQLite.
 Target server: **PaperMC + Geyser**.
@@ -9,6 +12,9 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
 
 ## Riwayat versi
 
+- **0.8.0** (Mineflayer): tujuan bertahap (kayu sampai diamond), tambang, lebur, armor dan perisai,
+  combat baru, ambil lagi barang setelah mati, perilaku lebih mirip pemain. Lulus tes bot tiruan,
+  belum diuji di server. Rincian di `mineflayer/README.md`.
 - **0.7.7**: `/diag` dan laporan otomatis saat bot tidak maju; tarikan server mencatat posisi asal.
 - **0.7.6**: bot tidak lagi tersangkut saat menempel dinding (lebar badan disamakan dengan server).
 - **0.7.5**: jeda gerak otomatis (ditarik balik, dialog, lobby) dihapus.

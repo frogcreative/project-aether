@@ -79,7 +79,8 @@ function connect() {
     host: config.host, port: config.port, username: config.username, version: config.version, auth: 'offline',
   });
   bot.loadPlugin(pathfinder);
-  const brain = new Brain({ bot, goals, Vec3, memory, persona, llm, log, allow: config.allow, planEveryMs: config.planEveryMs });
+  const brain = new Brain({ bot, goals, Vec3, memory, persona, llm, log, allow: config.allow, planEveryMs: config.planEveryMs,
+    humanChat: flag('HUMAN_CHAT') });
   brain.paused = paused;
   const auth = new Auth(bot, config.password, log);
   const monitor = new LoginMonitor({ bot, log, memory, auth, autoUi: config.autoUi, acceptPack: config.acceptPack,
@@ -92,7 +93,9 @@ function connect() {
   bot.on('physicsTick', () => doctor.tick());
   const watcher = setInterval(() => brain.safely(() => {
     const report = doctor.watch(brain.current?.activity);
-    if (report) console.log(`[AETHER] Bot tidak maju.\n${report}`);
+    if (!report) return;
+    console.log(`[AETHER] Bot tidak maju.\n${report}`);
+    brain.unstick();
   }), 10000);
   const current = { bot, brain, auth, monitor, dialogs, doctor };
   session = current;
@@ -109,6 +112,7 @@ function connect() {
     movements.allow1by1towers = false;
     movements.allowParkour = false;
     movements.scafoldingBlocks = [];
+    movements.maxDropDown = 3;
     bot.pathfinder.setMovements(movements);
     // The server's player box is a float 0.6 wide. At exactly 0.3 a bot touching a wall overlaps it
     // by a hair and every later move is rejected (prismarine-physics issue 169).
@@ -128,6 +132,7 @@ function connect() {
   });
   bot.on('messagestr', (line, position, _json, sender) => brain.safely(() => onLine(current, line, position, sender)));
   bot.on('death', () => brain.safely(() => brain.onDeath()));
+  bot.on('entityHurt', (entity) => brain.safely(() => brain.onHurt(entity)));
   bot._client.on('death_combat_event', (packet) => brain.safely(() => brain.onDeathMessage(packet.message)));
   // The server moved the bot: a teleport, or a rejected step.
   bot.on('forcedMove', () => brain.safely(() => {

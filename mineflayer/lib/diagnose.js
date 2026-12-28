@@ -4,7 +4,7 @@
 const { horizontal } = require('./util');
 
 const at = (v) => (v ? `${v.x.toFixed(3)} ${v.y.toFixed(3)} ${v.z.toFixed(3)}` : '?');
-const WALKING = ['walk_to', 'follow_player', 'explore', 'go_to_location', 'gather'];
+const WALKING = ['walk_to', 'follow_player', 'explore', 'go_to_location', 'gather', 'recover'];
 
 class Doctor {
   constructor(bot) {

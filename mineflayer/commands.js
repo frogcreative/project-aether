@@ -7,6 +7,8 @@ const POSITION = /(?:k|c)oo?rdinat|\bcoords?\b|\bposisi(?:mu| kamu| lu| lo)\b|^\
 const OTHER_PLACE = /[0-9]|rumah|home|mati|(?:k|c)oo?rdinat ?(?:ku|saya|aku|gw|gue)\b/;
 const FOLLOW = /\b(?:follow|ikut|ikuti|ikutin) (?:me|aku|saya|gw|gue)\b|\b(?:follow|ikut|ikuti|ikutin)(?: (?:dong|ya|yuk))?\W*$|\b(?:kesini|ke sini|kemari|come here)\b|^\W*sini\W*$|\bsini dong\b/;
 
+const ACTIVITY = /\b(?:ngapain|lagi apa|tujuan(?:mu| kamu| lu| lo)|what are you doing)\b/;
+
 // quickCommand reads a chat message with or without the bot's name in it.
 function quickCommand(message, botName) {
   const text = message.toLowerCase()
@@ -16,6 +18,7 @@ function quickCommand(message, botName) {
   if (STOP.test(text) && !KEEP_GOING.test(text)) return 'stop';
   if (POSITION.test(text) && !OTHER_PLACE.test(text)) return 'position';
   if (FOLLOW.test(text)) return 'follow';
+  if (ACTIVITY.test(text)) return 'activity';
   return null;
 }
 

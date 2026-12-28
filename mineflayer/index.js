@@ -113,6 +113,7 @@ function connect() {
     movements.allowParkour = false;
     movements.scafoldingBlocks = [];
     movements.maxDropDown = 3;
+    movements.liquidCost = 6; // walk around water when there is a way
     bot.pathfinder.setMovements(movements);
     // The server's player box is a float 0.6 wide. At exactly 0.3 a bot touching a wall overlaps it
     // by a hair and every later move is rejected (prismarine-physics issue 169).

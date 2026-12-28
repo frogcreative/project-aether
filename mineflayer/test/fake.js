@@ -17,7 +17,7 @@ const goals = Object.fromEntries(['GoalNear', 'GoalNearXZ', 'GoalBlock', 'GoalFo
 
 const NAMES = ['air', 'grass_block', 'stone', 'cobblestone', 'oak_log', 'oak_leaves', 'oak_planks', 'stick',
   'crafting_table', 'wooden_pickaxe', 'stone_pickaxe', 'wooden_sword', 'dirt', 'apple', 'furnace', 'iron_ore', 'raw_iron',
-  'iron_ingot', 'stone_sword', 'lava', 'oak_door', 'chest', 'torch', 'white_wool', 'white_bed', 'coal_ore', 'coal'];
+  'iron_ingot', 'stone_sword', 'lava', 'oak_door', 'chest', 'torch', 'white_wool', 'white_bed', 'coal_ore', 'coal', 'barrel'];
 const RECIPES = {
   oak_planks: { use: { oak_log: 1 }, make: 4 },
   stick: { use: { oak_planks: 2 }, make: 4 },

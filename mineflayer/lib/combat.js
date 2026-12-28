@@ -63,7 +63,7 @@ function safeStep(bot, dx, dz) {
     && feet?.boundingBox === 'empty' && !['lava', 'fire'].includes(feet.name);
 }
 
-async function fight({ bot, goals, check, sleep, equip }, entity, { ms = 30000, minHealth = 0 } = {}) {
+async function fight({ bot, goals, check, sleep, equip }, entity, { ms = 30000, minHealth = 0, leash = 0 } = {}) {
   const deadline = Date.now() + ms;
   const items = () => bot.inventory.items();
   const hasShield = () => bot.inventory.slots?.[45]?.name === 'shield';
@@ -95,6 +95,9 @@ async function fight({ bot, goals, check, sleep, equip }, entity, { ms = 30000, 
       const me = bot.entity.position;
       const distance = me.distanceTo(entity.position);
       const bow = items().find((i) => i.name === 'bow');
+      // A mob that has left is not worth chasing away from the job at hand.
+      if (leash && distance > leash) return;
+      const creeper = entity.name === 'creeper';
 
       if (distance > 6 && distance < 28 && bow && BOW_TARGETS.has(entity.name) && items().some((i) => i.name.endsWith('arrow'))) {
         chase(false);
@@ -108,6 +111,15 @@ async function fight({ bot, goals, check, sleep, equip }, entity, { ms = 30000, 
         check();
         bot.deactivateItem();
         await sleep(200);
+      } else if (creeper && Date.now() < nextSwing && distance < 6) {
+        // Between swings, stay out of the fuse; the shield stops a blast that cannot be avoided.
+        chase(false);
+        await bot.lookAt(entity.position.offset(0, 1, 0), true);
+        block(distance < 3.5);
+        const x = (me.x - entity.position.x) / (distance || 1);
+        const z = (me.z - entity.position.z) / (distance || 1);
+        if (safeStep(bot, x, z)) await press('back', 150);
+        else await sleep(100);
       } else if (distance > 3.1) {
         block(RANGED.has(entity.name) && distance < 16);
         chase(true);
@@ -121,16 +133,17 @@ async function fight({ bot, goals, check, sleep, equip }, entity, { ms = 30000, 
         const away = { x: (me.x - entity.position.x) / (distance || 1), z: (me.z - entity.position.z) / (distance || 1) };
         if (Date.now() >= nextSwing) {
           block(false);
-          const creeper = entity.name === 'creeper';
+          if (creeper) bot.setControlState('sprint', true); // sprint hits knock further
           // A falling hit is a critical hit.
           if (!creeper && weapon && bot.entity.onGround && !bot.entity.isInWater) await press('jump', 350);
           if (!bot.entities[entity.id]) break;
           bot.attack(entity);
+          if (creeper) bot.setControlState('sprint', false);
           nextSwing = Date.now() + cooldown(weapon?.name);
           if (creeper && safeStep(bot, away.x * 2, away.z * 2)) await press('back', 700);
           side = Math.random() < 0.3 ? (side === 'left' ? 'right' : 'left') : side;
         } else {
-          block(entity.name !== 'creeper');
+          block(true);
           const facing = { x: -away.x, z: -away.z };
           const sideways = side === 'left' ? [facing.z, -facing.x] : [-facing.z, facing.x];
           if (distance < 2 && safeStep(bot, away.x, away.z)) await press('back', 200);

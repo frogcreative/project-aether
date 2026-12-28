@@ -2,6 +2,7 @@
 
 // Life around the 5x5 house: its door, bed, chest and torches, and what is kept in the chest.
 const { rank } = require('./progression');
+const { findPlayer } = require('./util');
 
 // Offsets from the middle of the floor. The doorway is in the +z wall.
 const LAYOUT = {
@@ -79,7 +80,7 @@ function wanted(carried, stored, foods) {
 
 function createHome(ctx) {
   const { bot, goals, Vec3, memory, dimension, check, sleep, travel, equip, items, ensure, foods, wanderStep,
-    attack, collect } = ctx;
+    attack, collect, blockIds } = ctx;
   const house = () => {
     const home = memory.location('home');
     return home && home.note === 'house' && home.dim === dimension() ? home : null;
@@ -130,7 +131,8 @@ function createHome(ctx) {
     const anchor = anchorOf(Vec3, home);
     if (inside(bot.entity.position, home)) return;
     if (home.note === 'house' && hasDoor(anchor)) await passDoor(anchor, true);
-    else await travel(new goals.GoalBlock(anchor.x, anchor.y, anchor.z), 180000);
+    else if (home.note === 'shelter') await travel(new goals.GoalBlock(anchor.x, anchor.y, anchor.z), 180000);
+    else await travel(new goals.GoalNear(anchor.x, anchor.y, anchor.z, 2), 180000);
   }
 
   async function leaveHome() {
@@ -248,7 +250,82 @@ function createHome(ctx) {
     }
   });
 
-  return { goHome, leaveHome, furnish, light, wool, store, restock };
+  const matching = (wantedNames) => (name) => wantedNames.some((w) => w === '*'
+    || (w.startsWith('_') ? name.endsWith(w) : name === w));
+
+  // Takes items out of the chests and barrels nearby until enough are carried.
+  async function take(names, amount, action = {}) {
+    const spots = bot.findBlocks({ matching: blockIds((n) => /^(chest|trapped_chest|barrel)$/.test(n)), maxDistance: 16, count: 8 });
+    if (!spots.length) throw new Error('tidak ada peti atau barrel di dekat sini');
+    action.left ??= amount;
+    for (const spot_ of spots) {
+      if (action.left <= 0) break;
+      check();
+      await travel(new goals.GoalNear(spot_.x, spot_.y, spot_.z, 2), 30000);
+      bot.aetherBusy = true;
+      try {
+        const container = await bot.openContainer(bot.blockAt(spot_));
+        try {
+          for (const item of [...container.containerItems()].filter((i) => matching(names)(i.name))) {
+            if (action.left <= 0) break;
+            check();
+            const n = Math.min(action.left, item.count);
+            await container.withdraw(item.type, null, n);
+            action.left -= n;
+          }
+        } finally {
+          container.close();
+        }
+      } finally {
+        bot.aetherBusy = false;
+      }
+    }
+    if (action.left === amount) throw new Error('barang itu tidak ada di peti atau barrel');
+  }
+
+  // Puts things in whichever chest or barrel is nearest. Null means everything spare.
+  async function deposit(names) {
+    const block = bot.findBlock({ matching: blockIds((n) => /^(chest|trapped_chest|barrel)$/.test(n)), maxDistance: 16 });
+    if (!block) throw new Error('tidak ada peti atau barrel di dekat sini');
+    await travel(new goals.GoalNear(block.position.x, block.position.y, block.position.z, 2), 30000);
+    const list = names ? items().filter((i) => matching(names)(i.name)).map((item) => ({ item, count: item.count }))
+      : surplus(items(), foods);
+    if (!list.length) throw new Error('tidak ada barang yang bisa disimpan');
+    bot.aetherBusy = true;
+    try {
+      const container = await bot.openContainer(block);
+      try {
+        for (const { item, count } of list) {
+          check();
+          await container.deposit(item.type, null, count);
+        }
+      } finally {
+        container.close();
+      }
+    } finally {
+      bot.aetherBusy = false;
+    }
+  }
+
+  // Walks up to the player and throws them what they asked for.
+  async function give(target, names, amount) {
+    const player = findPlayer(bot, target)?.entity;
+    if (!player) throw new Error('aku tidak lihat kamu');
+    const p = player.position;
+    await travel(new goals.GoalNear(p.x, p.y, p.z, 2), 60000);
+    let left = amount;
+    for (const item of items().filter((i) => matching(names)(i.name))) {
+      if (left <= 0) break;
+      check();
+      await bot.lookAt(player.position.offset(0, 1, 0), true);
+      const n = Math.min(left, item.count);
+      await bot.toss(item.type, null, n);
+      left -= n;
+    }
+    if (left === amount) throw new Error('barangnya tidak ada di tasku');
+  }
+
+  return { take, deposit, give, goHome, leaveHome, furnish, light, wool, store, restock };
 }
 
 module.exports = { createHome, houseStatus, inside, surplus, wanted, anchorOf, spot };

@@ -46,7 +46,7 @@ function validate(intent, origin) {
     a.target = String(a.target ?? '').trim();
     if (!SUPPORTED.has(a.type)) throw new Error(`kemampuan belum tersedia: ${clip(a.type, 40)}`);
     if (a.type === 'mine' && !Object.hasOwn(ORES, a.target)) throw new Error('target tambang tidak valid');
-    if (a.type === 'smelt' && !/^(raw_iron|beef|porkchop|mutton|chicken|rabbit)$/.test(a.target)) throw new Error('bahan lebur tidak valid');
+    if (a.type === 'smelt' && !/^(raw_iron|raw_gold|raw_copper|beef|porkchop|mutton|chicken|rabbit)$/.test(a.target)) throw new Error('bahan lebur tidak valid');
     if (a.type === 'gather' && !RESOURCES.has(a.target)) throw new Error(`belum bisa mengumpulkan ${clip(a.target, 40)}`);
     if (a.type === 'craft' && !/^[a-z0-9_:]{1,48}$/.test(a.target)) throw new Error('nama item tidak valid');
     if (a.type === 'build' && a.target !== 'house' && a.target !== 'shelter') throw new Error('build hanya house atau shelter');

@@ -3,7 +3,7 @@
 // Longer jobs: smelting, fetching dropped items, fleeing and sleeping.
 const { horizontal } = require('./util');
 
-const COOKED = { raw_iron: 'iron_ingot', beef: 'cooked_beef', porkchop: 'cooked_porkchop', mutton: 'cooked_mutton',
+const COOKED = { raw_iron: 'iron_ingot', raw_gold: 'gold_ingot', raw_copper: 'copper_ingot', beef: 'cooked_beef', porkchop: 'cooked_porkchop', mutton: 'cooked_mutton',
   chicken: 'cooked_chicken', rabbit: 'cooked_rabbit' };
 // How many items one piece of fuel smelts.
 const FUELS = [[/^(coal|charcoal)$/, 8], [/_planks$/, 1.5], [/_(log|stem)$/, 1.5]];
@@ -12,7 +12,7 @@ function createWork(ctx) {
   const { bot, goals, memory, dimension, check, sleep, travel, tryTravel, items, count, placeStation, blockIds, travelDig } = ctx;
   const has = (name) => count((n) => n === name);
 
-  async function smelt(input, amount) {
+  async function smelt(input, amount, action = {}) {
     const output = COOKED[input];
     if (!output) throw new Error(`belum bisa melebur ${input}`);
     const raw = items().find((i) => i.name === input);
@@ -21,7 +21,8 @@ function createWork(ctx) {
     let fuel = null;
     let need = 0;
     for (const [match, per] of FUELS) {
-      const found = items().find((i) => match.test(i.name) && i.count >= Math.ceil(total / per));
+      // One kind of fuel, counted over all its stacks.
+      const found = items().find((i) => match.test(i.name) && has(i.name) >= Math.ceil(total / per));
       if (found) { fuel = found; need = Math.ceil(total / per); break; }
     }
     if (!fuel) throw new Error('bahan bakar kurang');
@@ -33,6 +34,7 @@ function createWork(ctx) {
       if (furnace.outputItem()) await furnace.takeOutput();
       await furnace.putFuel(fuel.type, null, need);
       await furnace.putInput(raw.type, null, total);
+      action.started = true;
       const deadline = Date.now() + total * 11000 + 15000;
       let taken = 0;
       while (taken < total) {
@@ -81,13 +83,25 @@ function createWork(ctx) {
       z += (me.z - t.position.z) / (d * d);
     }
     const base = Math.atan2(z, x);
-    for (const turn of [0, 0.8, -0.8, 1.6, -1.6]) {
-      const here = bot.entity.position;
-      const tx = Math.floor(here.x + Math.cos(base + turn) * 16);
-      const tz = Math.floor(here.z + Math.sin(base + turn) * 16);
-      if (await tryTravel(new goals.GoalNearXZ(tx, tz, 2), 8000)) return;
+    // Dry ground first: swimming is slow and drowned live there.
+    for (const wet of [false, true]) {
+      for (const turn of [0, 0.8, -0.8, 1.6, -1.6]) {
+        const here = bot.entity.position;
+        const tx = Math.floor(here.x + Math.cos(base + turn) * 10);
+        const tz = Math.floor(here.z + Math.sin(base + turn) * 10);
+        const water = bot.blockAt(here.offset(tx - here.x, -1, tz - here.z))?.name === 'water';
+        if (water === wet && await tryTravel(new goals.GoalNearXZ(tx, tz, 2), 6000)) return;
+      }
     }
     throw new Error('tidak ada jalur kabur');
+  }
+
+  // Swims to the nearest ground with room to stand.
+  async function land() {
+    const ground = bot.findBlocks({ matching: blockIds((n) => /^(grass_block|dirt|sand|gravel|stone)$/.test(n)), maxDistance: 64, count: 256 })
+      .find((p) => bot.blockAt(p.offset(0, 1, 0))?.name === 'air' && bot.blockAt(p.offset(0, 2, 0))?.name === 'air');
+    if (!ground) throw new Error('tidak melihat daratan');
+    await travel(new goals.GoalBlock(ground.x, ground.y + 1, ground.z), 60000);
   }
 
   async function sleepInBed() {
@@ -103,7 +117,7 @@ function createWork(ctx) {
     }
   }
 
-  return { smelt, recover, flee, sleepInBed };
+  return { smelt, recover, flee, land, sleepInBed };
 }
 
-module.exports = { createWork, COOKED };
+module.exports = { createWork, COOKED, FUELS };

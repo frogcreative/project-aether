@@ -2,8 +2,8 @@
 
 const { findPlayer, horizontal } = require('./util');
 const { fight } = require('./combat');
-const { createWork } = require('./work');
-const { createBaritone } = require('./baritone');
+const { createWork, COOKED, FUELS } = require('./work');
+const { createBaritone, ORES } = require('./baritone');
 const { createHome } = require('./home');
 
 const PREY = new Set(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom']);
@@ -69,7 +69,7 @@ function blueprint(kind) {
 }
 
 const INDOORS = new Set(['go_home', 'sleep', 'eat', 'store', 'restock', 'door', 'bed', 'chest', 'light',
-  'wait', 'look_at', 'save_location', 'attack', 'leave_home']);
+  'wait', 'look_at', 'save_location', 'attack', 'leave_home', 'deposit', 'take']);
 
 const NEEDS = {
   wooden_pickaxe: { planks: 3, stick: 2 }, wooden_sword: { planks: 2, stick: 1 },
@@ -200,20 +200,21 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
         && (resource.block !== isLog || natural(p)));
     }
 
-    async function gather(kind, amount) {
+    async function gather(kind, amount, action = {}) {
       const resource = RESOURCES[kind];
       if (!resource) throw new Error(`belum bisa mengumpulkan ${kind}`);
       if (kind === 'stone' && !bestTool(items(), 'pickaxe')) throw new Error('butuh pickaxe untuk batu');
-      const base = count(resource.drop);
+      // Kept on the action, so an interrupted trip does not start counting again.
+      action.until ??= count(resource.drop) + amount;
       const skip = new Set();
       const deadline = Date.now() + 180000;
       let mined = 0;
-      while (count(resource.drop) - base < amount && mined < amount * 3) {
+      while (count(resource.drop) < action.until && mined < amount * 3) {
         check();
         const p = candidates(resource, skip);
         if (!p) {
           // No bare stone around: dig down to it instead of wandering.
-          if (kind === 'stone') return miner().mine('stone', amount - (count(resource.drop) - base));
+          if (kind === 'stone') return miner().mine('stone', action.until - count(resource.drop));
           if (Date.now() > deadline) {
             if (mined) return;
             throw new Error(`sudah keliling tapi belum ketemu ${kind}`);
@@ -244,7 +245,7 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
       }
     }
 
-    const attack = (entity, ms, minHealth = 0) => fight({ bot, goals, check, sleep, equip }, entity, { ms, minHealth });
+    const attack = (entity, ms, minHealth = 0, leash = 0) => fight({ bot, goals, check, sleep, equip }, entity, { ms, minHealth, leash });
 
     async function hunt(amount) {
       const deadline = Date.now() + 120000;
@@ -484,6 +485,48 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
         items, count, placeStation, blockIds });
     }
 
+    // Makes the pickaxe an ore needs, as far as wood and stone can.
+    async function tool(kind) {
+      const spec = ORES[kind];
+      const ready = () => items().some((i) => spec.tool.test(i.name));
+      if (ready()) return;
+      if (!spec.tool.test('stone_pickaxe')) throw new Error(`butuh pickaxe besi untuk ${kind}`);
+      permit(allow.break, 'menambang');
+      if (!items().some((i) => i.name.endsWith('_pickaxe'))) {
+        await gather('log', 3);
+        await craft('wooden_pickaxe', 1);
+      }
+      if (!ready()) {
+        await miner().mine('stone', 3);
+        await gather('log', 1);
+        await craft('stone_pickaxe', 1);
+      }
+    }
+
+    // Collects a furnace and fuel when they are missing, then smelts.
+    async function smeltAll(a) {
+      a.target ??= items().find((i) => COOKED[i.name])?.name;
+      if (!a.target) throw new Error('tidak ada bahan yang bisa dilebur');
+      if (!count(named(a.target))) {
+        if (a.started) return;
+        throw new Error(`tidak punya ${a.target}`);
+      }
+      const total = Math.min(a.count, count(named(a.target)));
+      const station = () => bot.findBlock({ matching: blockIds(named('furnace')), maxDistance: 16 }) || count(named('furnace'));
+      if (!station() && count(named('cobblestone')) < 8) {
+        await tool('stone');
+        await miner().mine('stone', 8 - count(named('cobblestone')));
+      }
+      const totals = {};
+      for (const i of items()) totals[i.name] = (totals[i.name] ?? 0) + i.count;
+      const fueled = Object.entries(totals).some(([name, n]) => FUELS.some(([match, per]) => match.test(name) && n >= Math.ceil(total / per)));
+      if (!fueled) {
+        permit(allow.break, 'menebang');
+        await gather('log', Math.ceil(total / 1.5) + 2);
+      }
+      await work().smelt(a.target, total, a);
+    }
+
     function miner() {
       return createBaritone({ bot, goals, Vec3, memory, dimension, avoid, check, sleep, tryTravel, travelDig, withDigging,
         dig, equip, items, count, blockIds });
@@ -491,7 +534,7 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
 
     function house() {
       return createHome({ bot, goals, Vec3, memory, dimension, check, sleep, travel, equip, items, ensure, foods: FOODS,
-        wanderStep, attack, collect });
+        wanderStep, attack, collect, blockIds });
     }
 
     return {
@@ -504,8 +547,13 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
       wool: () => { permit(allow.hunt, 'berburu'); return house().wool(); },
       store: () => house().store(),
       restock: () => house().restock(),
-      mine: (a) => { permit(allow.break, 'menambang'); return miner().mine(a.target, a.count); },
-      smelt: (a) => work().smelt(a.target, a.count),
+      deposit: (a) => house().deposit(a.items),
+      give: (a) => house().give(a.target, a.items, a.count),
+      land: () => work().land(),
+      mine: (a) => { permit(allow.break, 'menambang'); return miner().mine(a.target, a.count, a); },
+      smelt: (a) => smeltAll(a),
+      tool: (a) => tool(a.target),
+      take: (a) => house().take(a.items, a.count, a),
       recover: (a) => work().recover(a.death),
       flee: (a) => work().flee(a.threats),
       sleep: () => work().sleepInBed(),
@@ -527,14 +575,14 @@ function createSkills({ bot, goals, Vec3, memory, dimension, allow, avoid, log, 
         if (target) await bot.lookAt(target.position.offset(0, 1.6, 0));
       },
       wait: () => sleep(5000),
-      gather: (a) => { permit(allow.break, 'menambang'); return gather(a.target, a.count); },
+      gather: (a) => { permit(allow.break, 'menambang'); return gather(a.target, a.count, a); },
       collect,
       hunt: (a) => { permit(allow.hunt, 'berburu'); return hunt(a.count); },
       eat,
       craft: (a) => craft(a.target, a.count),
       build: (a) => { permit(allow.build && allow.break, 'membangun'); return build(a.target); },
       open_shelter: () => { permit(allow.break, 'menambang'); return openShelter(); },
-      attack: (a) => (bot.entities[a.entity.id] ? attack(a.entity, 30000, a.minHealth ?? 6) : null),
+      attack: (a) => (bot.entities[a.entity.id] ? attack(a.entity, 30000, a.minHealth ?? 6, a.leash) : null),
     };
   }
 

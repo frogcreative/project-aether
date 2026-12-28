@@ -14,7 +14,7 @@ const rank = (items, kind) => Math.max(0, ...items.map((i) => {
 }));
 
 function nextMilestone({ items, canBreak, canBuild, canHunt, hasHouse, house = { door: true, bed: true, chest: true, lit: true },
-  foods, blocked = new Set() }) {
+  foods, blocked = new Set(), focus = null }) {
   const count = (match) => items.reduce((n, i) => n + ((typeof match === 'function' ? match(i.name) : i.name === match) ? i.count : 0), 0);
   const craft = (target, n = 1) => ({ type: 'craft', target, count: n });
   const wood = (planks) => {
@@ -76,7 +76,9 @@ function nextMilestone({ items, canBreak, canBuild, canHunt, hasHouse, house = {
       actions: () => [...mine('diamond', 'diamond', 2), ...wood(8), craft('diamond_sword')] },
   ];
 
-  const step = steps.find((s) => s.need && !blocked.has(s.id));
+  // Finish what was started before looking at earlier steps again.
+  const open = steps.filter((s) => s.need && !blocked.has(s.id));
+  const step = open.find((s) => s.id === focus) ?? open[0];
   return step ? { id: step.id, label: step.label, actions: step.actions() } : null;
 }
 

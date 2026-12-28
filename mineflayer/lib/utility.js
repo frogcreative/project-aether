@@ -23,7 +23,7 @@ function choose(s, traits) {
   consider(s.drops, 'collect_drops', 50);
   // At night, stay put unless the bot is already below ground.
   if (s.milestone) consider(day || s.underground || !s.hasHome, s.milestone.id, 46);
-  consider(s.planDue && !s.milestone, 'plan', 40);
+  consider(s.inWater, 'leave_water', 48);
   consider(!s.hasCamp && !s.canBuild, 'mark_camp', 35);
   consider(s.exploreDue, 'explore', 10 + Math.floor(traits.curiosity * 25));
   return [best, score];
@@ -40,6 +40,7 @@ function plan(choice, s) {
     go_home: [[{ type: 'go_home' }], 'malam tiba'],
     restock: [[{ type: 'restock' }], 'ambil perlengkapan dari peti'],
     store: [[{ type: 'store' }], 'simpan barang di peti'],
+    leave_water: [[{ type: 'land' }], 'naik ke daratan'],
     reseal_shelter: [[{ type: 'build', target: 'shelter' }], 'butuh tempat aman untuk malam'],
     build_shelter: [[{ type: 'build', target: 'shelter' }], 'butuh tempat aman untuk malam'],
     open_shelter: [[{ type: 'open_shelter' }], 'sudah pagi'],

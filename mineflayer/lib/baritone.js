@@ -86,11 +86,12 @@ function createBaritone(ctx) {
     }
   }
 
-  async function mine(kind, amount) {
+  // The target total is kept on the action, so a trip interrupted for food or a fight carries on.
+  async function mine(kind, amount, action = {}) {
     const spec = ORES[kind];
     if (!spec) throw new Error(`belum bisa menambang ${kind}`);
     const has = () => count((n) => n === spec.drop);
-    const base = has();
+    action.until ??= has() + amount;
     const skip = new Set();
     // The way in is remembered, so an interrupted trip can still climb out later.
     const start = bot.entity.position.floored();
@@ -106,7 +107,7 @@ function createBaritone(ctx) {
     let misses = 0;
 
     try {
-      while (has() - base < amount) {
+      while (has() < action.until) {
         check();
         if (Date.now() > deadline) throw new Error(`terlalu lama menambang ${kind}`);
         if (bot.health < 10) throw new Error('darah menipis, berhenti menambang');

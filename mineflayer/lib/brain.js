@@ -3,11 +3,13 @@
 const { safeChat, clip, findPlayer, horizontal, plainText } = require('./util');
 const { RULES, parseResponse, aimAtSpeaker, validate } = require('./planner');
 const { choose, plan } = require('./utility');
-const { createSkills, Cancelled, HOSTILE, FLEE_ONLY, FOODS } = require('./skills');
+const { createSkills, Cancelled, HOSTILE, FOODS } = require('./skills');
 const { nextMilestone } = require('./progression');
 const { weaponFor, cooldown, upgrade, canSee } = require('./combat');
 const { houseStatus, inside, surplus, wanted } = require('./home');
-const { quickCommand, parseMine } = require('../commands');
+const { quickCommand, parseOrder, parseChain } = require('../commands');
+const { planOrders } = require('./orders');
+const { ORES } = require('./baritone');
 
 // Neutral mobs that are fought only after they hit first.
 const PROVOKABLE = new Set(['enderman', 'piglin', 'zombified_piglin', 'polar_bear']);
@@ -19,11 +21,18 @@ const PLAYER_PRIORITY = 65;
 const WALK_PRIORITY = 89; // operator orders, below fleeing and fighting
 const DANGER_PRIORITY = 100;
 const TASK_LIMIT = 300000;
+const AI_DOWN = 'AI-ku lagi gak bisa. Perintah ini tetap jalan: ikut aku, pulang, cari batu, kasih ke aku, taruh di peti.';
+const DANGER_RANGE = 5; // hostile mobs farther than this are ignored
 
 class Brain {
   constructor({ bot, goals, Vec3, memory, persona, llm, log, allow, planEveryMs = 180000, humanChat = false }) {
     Object.assign(this, { bot, Vec3, memory, persona, llm, log, allow, planEveryMs, humanChat });
     this.deathQueue = [];
+    this.failures = new Map();
+    this.resume = null; // an order set aside for a fight or a meal
+    this.focus = null; // the roadmap step being worked on
+    this.lastAnnounce = 0;
+    this.holdUntil = 0; // taken items are not put straight back
     this.seenDrops = new Set();
     this.chatTimers = new Set();
     this.provoked = null;
@@ -85,14 +94,24 @@ class Brain {
 
   setPaused(paused) {
     this.paused = paused;
-    if (paused) this.abort('cancelled', 'dihentikan operator');
+    if (!paused) return;
+    this.abort('cancelled', 'dihentikan operator');
+    this.resume = null;
   }
 
   begin(intent) {
     if (this.current) {
-      if (intent.priority < this.current.intent.priority) return false;
+      const running = this.current.intent;
+      if (intent.priority < running.priority) {
+        // An order given in the middle of a fight runs right after it.
+        if (running.priority < DANGER_PRIORITY || !intent.order) return false;
+        this.resume = intent;
+        return true;
+      }
+      if (!intent.order && running.order) this.resume = running;
       this.abort('cancelled', `diganti ${intent.goal}`);
     }
+    if (intent.order) this.resume = null;
     const task = {
       intent,
       id: this.memory.startGoal(intent.goal, intent.reason ?? '', intent.priority),
@@ -108,15 +127,22 @@ class Brain {
   async execute(task) {
     const timer = setTimeout(() => { if (this.current === task) this.fail(new Error('waktu habis')); }, task.intent.limit ?? TASK_LIMIT);
     try {
-      for (const action of task.intent.actions) {
-        task.activity = action.type;
-        await this.skills.run(action, task.intent, task.controller.signal);
-        this.record(action);
+      const { actions } = task.intent;
+      // An interrupted task continues from the step it had reached.
+      for (let i = task.intent.step ?? 0; i < actions.length; i += 1) {
+        task.activity = actions[i].type;
+        await this.skills.run(actions[i], task.intent, task.controller.signal);
+        this.record(actions[i]);
+        task.intent.step = i + 1;
       }
       if (this.current !== task) return;
+      this.failures.delete(task.intent.goal);
       if (task.intent.goal === 'recover_items') this.finishRecovery(task.intent);
       if (task.intent.goal === 'walk') this.log.info(`Sampai di ${this.where()}.`);
       this.abort('completed', '');
+      if (actions.some((a) => a.type === 'take')) this.holdUntil = Date.now() + 600000;
+      if (task.intent.report) this.report(task.intent, `Selesai: ${task.intent.reason}.`);
+      else if (task.intent.milestone) this.announce(`Beres: ${task.intent.reason}.`);
     } catch (err) {
       if (err instanceof Cancelled || this.current !== task) return;
       this.fail(err);
@@ -144,7 +170,19 @@ class Brain {
       const name = (y) => this.bot.blockAt(p.offset(0, y, 0))?.name ?? '?';
       this.log.error(`diagnosa jalur: bot di ${this.where()}, bawah=${name(-1)} kaki=${name(0)} kepala=${name(1)}`);
     }
-    this.blocked.set(intent.goal, Date.now() + 120000);
+    // One retry of the same plan before giving up on it for a while.
+    const routine = !intent.order && intent.priority < 60 && intent.priority > IDLE_PRIORITY;
+    const attempts = (this.failures.get(intent.goal) ?? 0) + 1;
+    let stuck = false;
+    if (routine && attempts < 2) {
+      this.failures.set(intent.goal, attempts);
+      this.restUntil = Math.max(this.restUntil, Date.now() + 4000);
+    } else {
+      this.failures.delete(intent.goal);
+      this.blocked.set(intent.goal, Date.now() + 120000);
+      if (this.focus === intent.goal) this.focus = null;
+      stuck = routine;
+    }
     // A lost fight still leaves running away open, and a blocked escape is retried soon.
     if (intent.goal === 'defend') this.noFightUntil = Date.now() + 10000;
     if (intent.goal === 'flee_danger') this.dangerUntil = Date.now() + 3000;
@@ -156,8 +194,32 @@ class Brain {
       this.blocked.delete(intent.goal);
       if (death.tries >= 3) this.finishRecovery(intent);
     }
-    if (intent.from) this.say(intent.from, `Maaf, aku gak bisa lanjut: ${err.message}`);
+    const action = intent.actions[intent.step ?? 0];
+    if (intent.report) this.report(intent, `Mentok waktu ${action.label}${this.progress(action)}: ${err.message}.`);
+    else if (intent.from) this.say(intent.from, `Maaf, aku gak bisa lanjut: ${err.message}`);
     this.abort('failed', err.message);
+    if (stuck) {
+      this.announce(`Mentok: ${intent.reason} (${err.message}).`);
+      this.askForHelp(intent, err.message);
+    }
+  }
+
+  // How far a half finished collecting step got.
+  progress(action) {
+    if (action.until === undefined) return '';
+    const drop = action.type === 'mine' ? ORES[action.target].drop : null;
+    const have = this.bot.inventory.items().filter((i) => (drop ? i.name === drop : /_(log|stem)$/.test(i.name)))
+      .reduce((n, i) => n + i.count, 0);
+    return ` (dapat ${Math.max(0, action.count - (action.until - have))} dari ${action.count})`;
+  }
+
+  // The AI is consulted only when the bot's own rules have run out.
+  askForHelp(intent, problem) {
+    const now = Date.now();
+    if (!this.llm || this.planEveryMs <= 0 || now - this.lastPlan < this.planEveryMs) return;
+    this.lastPlan = now;
+    this.restUntil = Math.max(this.restUntil, now + 8000);
+    this.queue('', `Aku dua kali gagal saat "${intent.reason}": ${problem}. Beri satu tindakan pendek yang membantu. reply dikosongkan.`);
   }
 
   // Records only finished activities, so the bot never claims work it did not do.
@@ -217,8 +279,11 @@ class Brain {
     const speaker = findPlayer(this.bot, name)?.entity;
     if (speaker && !this.current) this.bot.lookAt(speaker.position.offset(0, 1.6, 0))?.catch?.(() => {});
 
-    const order = parseMine(message);
-    if (order) return this.mineOrder(order.target, order.count, name);
+    const chain = quickCommand(message, this.bot.username) === 'stop' ? null : parseChain(message);
+    if (chain?.unknown) return this.say(name, `Bagian "${clip(chain.unknown, 40)}" belum aku ngerti, jadi belum kukerjakan.`);
+    if (chain) return this.runOrders(chain.orders, name);
+    const order = parseOrder(message);
+    if (order) return this.runOrders([order], name);
     if (this.obey(name, quickCommand(message, this.bot.username))) return;
     if (!this.llm) {
       if (mentioned) this.say(name, 'Iya? Aku belum bisa ngobrol bebas, AI-ku belum aktif.');
@@ -230,13 +295,16 @@ class Brain {
   obey(name, command) {
     if (command === 'activity') {
       const next = this.alive() ? this.milestone()?.label : null;
-      const now = this.current?.intent.reason;
+      const steps = this.current?.intent.report ? this.current.intent.actions : null;
+      const step = this.current?.intent.step ?? 0;
+      const now = steps ? `${steps[step]?.label} (langkah ${step + 1} dari ${steps.length})` : this.current?.intent.reason;
       this.say(name, now ? `Lagi ${now}.${next && next !== now ? ` Habis itu ${next}.` : ''}`
         : next ? `Lagi santai, rencananya ${next}.` : 'Lagi santai.');
     } else if (command === 'position') {
       this.say(name, `Aku di koordinat ${this.where()}.`);
     } else if (command === 'stop') {
       this.abort('cancelled', `diminta ${name}`);
+      this.resume = null;
       this.restUntil = Date.now() + 60000;
       this.say(name, 'Oke, aku diam dulu.');
     } else if (command === 'follow') {
@@ -244,28 +312,60 @@ class Brain {
       this.blocked.delete('follow_player');
       const visible = Boolean(findPlayer(this.bot, name)?.entity);
       const started = this.begin({ goal: 'follow_player', reason: `diminta ${name}`, priority: PLAYER_PRIORITY,
-        from: name, actions: [{ type: 'follow_player', target: name }] });
-      if (!started) this.say(name, 'Bentar, aku lagi sibuk menghadapi bahaya.');
-      else this.say(name, visible ? 'Oke, aku ikut kamu.' : `Aku belum lihat kamu. Aku di ${this.where()}, mendekat ya.`);
+        from: name, order: true, actions: [{ type: 'follow_player', target: name }] });
+      if (started) this.say(name, visible ? 'Oke, aku ikut kamu.' : `Aku belum lihat kamu. Aku di ${this.where()}, mendekat ya.`);
     } else {
       return false;
     }
     return true;
   }
 
-  // Baritone style "#mine <ore>", asked for in chat or typed in the terminal.
-  mineOrder(target, count, from) {
+  // Everyday requests, single or chained, are carried out without asking the AI.
+  runOrders(orders, from) {
     this.restUntil = 0;
-    this.blocked.delete('mine_order');
-    const started = this.allow.break && this.begin({ goal: 'mine_order', reason: `menambang ${count} ${target}`,
-      priority: from ? PLAYER_PRIORITY : WALK_PRIORITY, from, limit: 900000, actions: [{ type: 'mine', target, count }] });
-    if (from) this.say(from, started ? `Oke, aku cari ${target} ${count}.` : 'Belum bisa nambang sekarang.');
+    const home = this.memory.location('home');
+    if (orders.some((o) => o.type === 'set_home')) {
+      this.memory.saveLocation('home', this.dimension(), this.bot.entity.position, 'player');
+      if (from) this.say(from, 'Oke, ini rumah kita. Aku ingat.');
+      orders = orders.filter((o) => o.type !== 'set_home');
+      if (!orders.length) return true;
+    }
+    const plan = planOrders(orders, { name: from, hasHome: home?.dim === this.dimension() });
+    const refuse = plan.ask ?? (!this.allow.break && plan.actions.some((a) => a.type === 'mine' || a.type === 'gather')
+      ? 'Menambang dan menebang lagi dimatikan.' : null);
+    if (refuse) {
+      if (from) this.say(from, refuse);
+      return false;
+    }
+    const started = this.begin({ goal: orders.length > 1 ? 'order_chain' : `order_${orders[0].type}`,
+      reason: plan.actions.map((a) => a.label).join(', '), priority: from ? PLAYER_PRIORITY : WALK_PRIORITY, from,
+      order: true, report: true, limit: 1800000, actions: plan.actions });
+    if (started && from) this.say(from, plan.reply);
     return started;
+  }
+
+  // Baritone style "#mine <ore>" from the terminal.
+  mineOrder(target, count, from) {
+    return this.runOrders([{ type: 'mine', target, count }], from);
+  }
+
+  // Short news about the bot's own goals, only when someone is around to hear it.
+  announce(text) {
+    this.log.info(text);
+    if (Date.now() - this.lastAnnounce < 60000 || !this.visiblePlayers().length) return;
+    this.lastAnnounce = Date.now();
+    this.speak(safeChat(text));
+  }
+
+  // Tells whoever gave the order how it ended.
+  report(intent, text) {
+    if (intent.from) this.say(intent.from, safeChat(text));
+    else this.log.info(text);
   }
 
   walkOrder(x, z) {
     this.restUntil = 0;
-    return this.begin({ goal: 'walk', reason: 'perintah /walk', priority: WALK_PRIORITY,
+    return this.begin({ goal: 'walk', reason: 'perintah /walk', priority: WALK_PRIORITY, order: true,
       actions: [{ type: 'walk_to', x, z }] });
   }
 
@@ -285,7 +385,7 @@ class Brain {
       .then((text) => this.safely(() => this.handleResult(player, text)))
       .catch((err) => {
         this.log.error(err.message);
-        if (player && this.alive()) this.say(player, 'Maaf, AI-ku lagi error. Coba tanya lagi ya.');
+        if (player && this.alive()) this.say(player, AI_DOWN);
       })
       .finally(() => { this.pending -= 1; });
   }
@@ -297,7 +397,7 @@ class Brain {
       response = parseResponse(text);
     } catch (err) {
       this.log.error(err.message);
-      if (player) this.say(player, 'Maaf, AI-ku lagi error. Coba tanya lagi ya.');
+      if (player) this.say(player, AI_DOWN);
       return;
     }
     if (player && response.reply) this.say(player, response.reply);
@@ -313,10 +413,11 @@ class Brain {
     if (player) {
       intent.priority = PLAYER_PRIORITY;
       intent.from = player;
+      intent.order = true;
       this.restUntil = 0;
     }
     // The roadmap outranks plans the AI makes on its own.
-    else intent.priority = Math.min(intent.priority, 40);
+    else intent.priority = Math.min(intent.priority, 47);
     this.blocked.delete(intent.goal);
     this.begin(intent);
   }
@@ -378,7 +479,7 @@ class Brain {
       if (e.type === 'player' || !e.position) return false;
       const provoked = this.provoked?.id === e.id && Date.now() < this.provoked.until;
       if (!provoked && !HOSTILE.has(e.name)) return false;
-      return horizontal(me, e.position) <= limit && Math.abs(e.position.y - me.y) <= 4 && (provoked || canSee(this.bot, e));
+      return e.position.distanceTo(me) <= limit && (provoked || canSee(this.bot, e));
     }).sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
   }
 
@@ -392,7 +493,7 @@ class Brain {
       || this.current?.intent.priority >= DANGER_PRIORITY) return false;
     const items = this.bot.inventory.items();
     const weapon = weaponFor(items);
-    let limit = 5 + this.persona.traits.caution * 5;
+    let limit = DANGER_RANGE;
     // Unarmed and going back for dropped items: run past whatever is not right here.
     if (this.current?.intent.goal === 'recover_items' && !weapon) limit = 3;
     const threats = this.threats(limit);
@@ -401,13 +502,12 @@ class Brain {
     const creeper = threats.find((e) => e.name === 'creeper');
     const target = creeper ?? threats[0];
     const lowHealth = 6 + Math.round(this.persona.traits.caution * 6);
-    const skilled = weapon && !/^(wooden|golden)_/.test(weapon.name) && this.bot.health >= 16;
     const outnumbered = threats.length >= (weapon ? 4 : 2);
     const run = this.bot.health <= lowHealth || outnumbered || now < this.noFightUntil
-      || threats.some((e) => e.name === 'warden') || (creeper && !skilled);
+      || threats.some((e) => e.name === 'warden') || (creeper && !weapon);
     if (!run) {
       return this.begin({ goal: 'defend', reason: `lawan ${target.name}`, priority: DANGER_PRIORITY,
-        actions: [{ type: 'attack', entity: target, minHealth: Math.min(lowHealth, this.bot.health) }] });
+        actions: [{ type: 'attack', entity: target, minHealth: Math.min(lowHealth, this.bot.health), leash: 8 }] });
     }
     return this.begin({ goal: 'flee_danger', reason: `kabur dari ${target.name}`, priority: DANGER_PRIORITY,
       actions: [{ type: 'flee', threats }] });
@@ -428,8 +528,8 @@ class Brain {
     const home = this.memory.location('home');
     const house = home?.note === 'house' && home.dim === this.dimension()
       ? houseStatus(this.bot, this.Vec3, this.memory, home) : undefined;
-    return nextMilestone({ items: this.carried(), foods: FOODS, blocked, canBreak: this.allow.break,
-      canBuild: this.allow.build && this.allow.break, canHunt: this.allow.hunt, hasHouse: home?.note === 'house', house });
+    return nextMilestone({ items: this.carried(), foods: FOODS, blocked, focus: this.focus, canBreak: this.allow.break,
+      canBuild: this.allow.build && this.allow.break, canHunt: this.allow.hunt, hasHouse: home?.note === 'house' || home?.note === 'player', house });
   }
 
   // The newest death whose items can still be fetched.
@@ -457,7 +557,7 @@ class Brain {
     const saved = this.memory.location('home');
     const home = saved && saved.dim === this.dimension() ? saved : null;
     const items = this.bot.inventory.items();
-    const housed = home && (home.note === 'house' || home.note === 'shelter');
+    const housed = home && ['house', 'shelter', 'player'].includes(home.note);
     const blocked = new Set([...this.blocked].filter(([, until]) => now < until).map(([goal]) => goal));
     const death = this.pendingDeath();
     const s = {
@@ -466,7 +566,7 @@ class Brain {
       canHunt: this.allow.hunt,
       hasHome: Boolean(housed),
       hasCamp: Boolean(home),
-      atHome: Boolean(home) && (home.note === 'house' ? inside(me, home) : horizontal(me, home) < 1.5),
+      atHome: Boolean(home) && (home.note === 'house' ? inside(me, home) : horizontal(me, home) < (home.note === 'player' ? 3 : 1.5)),
       underground: this.dimension() === 0 && me.y < 50,
       health: this.bot.health,
       hunger: this.bot.food ?? 20,
@@ -478,7 +578,7 @@ class Brain {
       recover: Boolean(death),
       death,
       milestone: this.milestone(blocked),
-      planDue: Boolean(this.llm) && this.planEveryMs > 0 && now - this.lastPlan > this.planEveryMs,
+      inWater: Boolean(this.bot.entity.isInWater),
       exploreDue: !this.night() || !housed,
       shelterClosed: false,
       shelterOpen: false,
@@ -499,7 +599,7 @@ class Brain {
       const stored = JSON.parse(this.memory.getKV('chest') || '{}');
       s.restock = distance < 96 && wanted(this.carried(), stored, FOODS).length > 0;
       const extra = surplus(items, FOODS).length;
-      s.store = extra > 0 && ((items.length >= 30 && distance < 128) || (extra >= 4 && distance < 24));
+      s.store = now > this.holdUntil && extra > 0 && ((items.length >= 30 && distance < 128) || (extra >= 4 && distance < 24));
     }
     if (s.atHome && s.night) {
       const beds = this.bot.registry.blocksArray.filter((b) => b.name.endsWith('_bed')).map((b) => b.id);
@@ -531,16 +631,32 @@ class Brain {
       this.speak('Aku lapar dan belum punya makanan. Boleh dibantu?');
       return;
     }
-    if (choice === 'idle' || (now < this.restUntil && priority < 60) || (now < this.listenUntil && priority <= IDLE_PRIORITY)
-      || (this.current && priority <= this.current.intent.priority + 10)) return;
-    if (choice === 'plan') {
-      this.lastPlan = now;
-      this.queue('', 'Tentukan satu tujuan pendek berikutnya sesuai kondisimu. reply dikosongkan.');
+    // Go back to an order that a fight or a meal interrupted, unless something urgent is due.
+    if (this.resume && priority < 70 && (!this.current || this.current.intent.priority <= IDLE_PRIORITY)) {
+      const intent = this.resume;
+      this.resume = null;
+      this.begin(intent);
       return;
     }
+    if (choice === 'idle' || (now < this.restUntil && priority < 60) || (now < this.listenUntil && priority <= IDLE_PRIORITY)
+      || (this.current && !this.mayInterrupt(choice, priority, s))) return;
+    if (choice === s.milestone?.id) this.focus = choice;
     const [actions, reason] = plan(choice, s);
     const limit = choice === s.milestone?.id ? 900000 : TASK_LIMIT;
-    this.begin({ goal: choice, reason, priority, limit, actions: actions.map((a) => ({ ...a })) });
+    this.begin({ goal: choice, reason, priority, limit, milestone: choice === s.milestone?.id, actions: actions.map((a) => ({ ...a })) });
+  }
+
+  // A plan in progress is only dropped for something that cannot wait.
+  mayInterrupt(choice, priority, s) {
+    const running = this.current.intent;
+    if (running.priority <= IDLE_PRIORITY) return true;
+    if (priority <= running.priority) return false;
+    if (['eat', 'open_shelter', 'reseal_shelter'].includes(choice)) return true;
+    if (choice === 'recover_items') return !running.order;
+    if (choice === 'hunt') return s.hunger <= 8;
+    // Night only calls the bot in from surface work it chose itself, never from mining or an order.
+    return ['go_home', 'build_shelter', 'sleep'].includes(choice) && !running.order
+      && ['gather', 'hunt'].includes(this.current.activity);
   }
 
   // Hits hostile mobs in reach without interrupting the current task. Players are never picked.
@@ -550,7 +666,7 @@ class Brain {
     const goal = this.current?.intent.goal;
     if (goal === 'defend' || ['eat', 'smelt', 'craft', 'sleep'].includes(this.current?.activity)) return;
     const me = this.bot.entity.position;
-    const target = this.bot.nearestEntity((e) => e.type !== 'player' && HOSTILE.has(e.name) && !FLEE_ONLY.has(e.name)
+    const target = this.bot.nearestEntity((e) => e.type !== 'player' && HOSTILE.has(e.name) && e.name !== 'warden'
       && horizontal(me, e.position) <= 3 && Math.abs(e.position.y - me.y) <= 2.5);
     if (!target || Date.now() - this.lastSwing < cooldown(this.bot.heldItem?.name)) return;
     // Swapping to a sword during work would spoil the tool in hand.
@@ -580,7 +696,11 @@ class Brain {
 
   onDeath() {
     this.log.info('Mati, menunggu respawn...');
+    const lost = this.current?.intent.order ? this.current.intent : this.resume;
     this.abort('failed', 'mati');
+    if (lost?.report) this.report(lost, `Mentok: aku mati waktu ${lost.reason}.`);
+    this.resume = null;
+    this.focus = null;
     this.provoked = null;
     if (!this.lastPosition) return;
     this.death = {

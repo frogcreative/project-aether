@@ -1,4 +1,4 @@
-# Project Aether 0.9.0 (Mineflayer)
+# Project Aether 0.10.0 (Mineflayer)
 
 Versi Go (Bedrock) sudah tidak dilanjutkan; pengembangan ada di sini. Butuh Node.js 22.13 atau lebih baru.
 
@@ -43,7 +43,7 @@ Tanya `aether lagi ngapain?` untuk tahu tujuan bot sekarang.
 - Ayunan menunggu cooldown senjata penuh, dengan pukulan kritis (lompat), strafe, dan mundur.
 - Perisai diangkat di sela serangan dan saat mendekati mob jarak jauh.
 - Busur dipakai jika bot punya busur dan panah (bot belum bisa membuatnya).
-- Creeper hanya dilawan dengan pedang/kapak minimal batu dan HP 16 ke atas, dengan pola pukul-mundur.
+- Creeper ikut kill aura; dengan pedang/kapak dilawan pola pukul-mundur plus perisai, tanpa senjata kabur.
 - Kabur jika HP tipis, kalah jumlah, atau ada warden. Mob di balik tembok diabaikan.
 - Enderman dan piglin dilawan hanya jika menyerang duluan. Pemain tidak pernah dipukul.
 
@@ -60,6 +60,57 @@ ketinggian ore itu. Ini bukan mod Baritone, hanya perilakunya yang ditiru dengan
 
 Perilaku ini sama dengan X-ray: pakai hanya di server sendiri atau yang mengizinkan. Dengan
 anti-xray Paper (engine-mode 2) bot bisa mengejar ore palsu.
+
+## Perintah tanpa AI
+
+    aether ikut aku            aether sini
+    aether pulang              aether ini rumah kita
+    aether cari batu 16 kasih ke aku
+    aether tebang kayu 8 taruh di peti
+    aether taruh batu di barrel
+    aether kasih besi ke aku
+
+## Patch 0.10.0
+
+- **Perintah berantai:** pisahkan dengan koma, `terus`, `lalu`, `habis itu`, `kemudian`, atau `dan`.
+  Hasil satu langkah dipakai langkah berikutnya.
+
+      aether cari besi 32, lebur, taruh di barrel
+      aether ambil besi dari peti, lebur, kasih ke aku
+      aether tebang kayu 16 terus taruh di peti terus pulang
+
+  Langkah: cari ore, tebang kayu, lebur/masak, ambil, taruh, kasih, pulang, ikut aku (paling akhir).
+  Jika ada bagian yang tidak dikenali, seluruh rantai tidak dijalankan dan bot menyebut bagiannya.
+  Pickaxe kayu/batu, furnace, dan bahan bakar disiapkan sendiri bila kurang. Pickaxe besi belum.
+- **Ambil dari chest/barrel** (radius 16, di rumah jika rumah sudah diingat):
+
+      aether ambil besi dari barrel        (semua besi)
+      aether ambil 16 kayu dari peti
+      aether ambil pickaxe batu di peti
+      aether ambil semua dari barrel
+
+  Barang yang diambil tidak disimpan ulang otomatis selama 10 menit.
+- **Laporan:** `Selesai: ...` atau `Mentok waktu <langkah> (dapat x dari y): <sebab>.` untuk perintah.
+  Untuk tujuan sendiri hanya jika ada pemain terlihat, paling sering sekali per menit.
+  `aether lagi ngapain?` menyebut langkah yang sedang dikerjakan.
+- **Lain:** bisa melebur emas dan tembaga; bahan bakar dihitung dari semua tumpukan.
+- **Batasan:** pintu rumah pemain belum bisa dibuka, `bikin <item>` belum bisa dirantai.
+- **Status:** 39 tes lulus dengan bot tiruan, belum diuji di server.
+
+## Patch 0.9.1
+
+- **Bahaya:** hanya mob dalam 5 blok yang terlihat. Mob yang menjauh lebih dari 8 blok tidak dikejar.
+  Kabur 10 blok dan memilih darat, bukan air. Rute jalan menghindari air, dan bot naik ke daratan
+  jika menganggur di air.
+- **Creeper:** kena kill aura dan bisa dilawan.
+- **Perintah saat bertarung** tidak ditolak; dijalankan setelah pertarungan.
+- **Rencana stabil:** tugas yang dipotong pertarungan atau makan dilanjutkan, tahap tujuan
+  diselesaikan dulu, gagal sekali dicoba ulang. Malam tidak memotong mining atau perintah.
+- **AI:** tidak lagi membuat rencana berkala. Hanya untuk kalimat yang tidak dikenali aturan dan saat
+  bot gagal dua kali (jeda minimal `PLAN_INTERVAL_SECONDS`, bawaan 180; 0 mematikan).
+- **Baru:** antar barang ke pemain, simpan ke chest/barrel terdekat, `ini rumah kita`, bikin pickaxe
+  kayu sendiri sebelum mining batu atau coal.
+- **Status:** 34 tes lulus dengan bot tiruan, belum diuji di server.
 
 ## Patch 0.9.0
 

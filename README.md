@@ -1,4 +1,4 @@
-# Project Aether 0.9.0
+# Project Aether 0.10.0
 
 > **Versi Go (Bedrock) sudah tidak dilanjutkan.** Pengembangan sekarang di folder `mineflayer/`
 > (Java). Bagian di bawah riwayat versi adalah dokumentasi lama versi Go.
@@ -12,6 +12,10 @@ resep, chunk, chat, palet) dibaca dari source Geyser. Itu bukan pengganti uji di
 
 ## Riwayat versi
 
+- **0.10.0** (Mineflayer): perintah berantai, ambil barang dari chest/barrel, laporan selesai/mentok.
+  Rincian di `mineflayer/README.md`.
+- **0.9.1** (Mineflayer): perbaikan bahaya palsu, creeper, rencana yang sering ganti, dan perintah
+  tanpa AI. Rincian di `mineflayer/README.md`.
 - **0.9.0** (Mineflayer): mining ala Baritone `#mine`, pintu rumah, kasur, peti, dan obor.
   Lulus 31 tes bot tiruan, belum diuji di server. Rincian di `mineflayer/README.md`.
 - **0.8.0** (Mineflayer): tujuan bertahap (kayu sampai diamond), tambang, lebur, armor dan perisai,

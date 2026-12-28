@@ -46,10 +46,7 @@ test('aura hits hostile mobs, never players or animals', () => {
   bot.entities[2] = { id: 2, name: 'cow', type: 'animal', position: new Vec3(1, 64, 0) };
   bot.entities[3] = { id: 3, name: 'creeper', type: 'hostile', position: new Vec3(1, 64, 0) };
   brain.aura();
-  assert.deepStrictEqual(bot.hits, []);
-  bot.entities[4] = { id: 4, name: 'zombie', type: 'hostile', position: new Vec3(2, 64, 0) };
-  brain.aura();
-  assert.deepStrictEqual(bot.hits, ['zombie']);
+  assert.deepStrictEqual(bot.hits, ['creeper']);
 });
 
 test('threats come first, then work', () => {
@@ -381,4 +378,94 @@ test('the chest is used without the menu monitor clicking in it', async () => {
   assert.deepStrictEqual(moved, [['cobblestone', 36]]);
   assert.strictEqual(busy, true);
   assert.strictEqual(bot.aetherBusy, false);
+});
+
+const { parseOrder } = require('../commands');
+
+test('everyday requests are understood without the AI', () => {
+  const stone = parseOrder('ini ambil pickaxe batu aku aether terus cari batu kasih ke aku');
+  assert.deepStrictEqual([stone.type, stone.target, stone.give, stone.pickUp], ['mine', 'stone', true, true]);
+  assert.strictEqual(parseOrder('balik ke rumah aether').type, 'home');
+  const stash = parseOrder('batu yang kamu dapat taruh di barrel yang ada dirumah');
+  assert.deepStrictEqual([stash.type, stash.items], ['stash', ['cobblestone', 'stone']]);
+  assert.strictEqual(parseOrder('aether halo'), null);
+});
+
+test('only mobs within five blocks count as danger, creepers are fought', () => {
+  const { bot, brain, change } = setup();
+  change('stone_sword', 1);
+  bot.entities[1] = { id: 1, name: 'drowned', type: 'hostile', position: new Vec3(7, 64, 0) };
+  assert.strictEqual(brain.defend(), false);
+  bot.entities[2] = { id: 2, name: 'creeper', type: 'hostile', position: new Vec3(3, 64, 0) };
+  brain.aura();
+  assert.deepStrictEqual(bot.hits, ['creeper']);
+  bot.entities[2] = { id: 2, name: 'creeper', type: 'hostile', position: new Vec3(4, 64, 0) };
+  brain.defend();
+  assert.strictEqual(brain.current.intent.goal, 'defend');
+  brain.abort('cancelled', '');
+});
+
+test('an order survives a fight and ore mining is not dropped for small things', () => {
+  const { brain } = setup();
+  const order = { goal: 'mine_order', priority: 65, order: true, actions: [{ type: 'wait', seconds: 30 }] };
+  brain.begin(order);
+  for (const choice of ['collect_drops', 'store', 'restock', 'go_home']) {
+    assert.strictEqual(brain.mayInterrupt(choice, 75, { hunger: 20 }), false);
+  }
+  assert.strictEqual(brain.mayInterrupt('eat', 85, { hunger: 10 }), true);
+  brain.begin({ goal: 'defend', priority: 100, actions: [{ type: 'wait', seconds: 30 }] });
+  assert.strictEqual(brain.resume, order);
+  brain.abort('completed', '');
+  brain.routine();
+  assert.strictEqual(brain.current.intent, order);
+  brain.abort('cancelled', '');
+});
+
+const { parseChain } = require('../commands');
+const { planOrders } = require('../lib/orders');
+
+test('a chain of requests hands each result to the next step', () => {
+  const chain = parseChain('aether cari besi 32, lebur, taruh di barrel');
+  const plan = planOrders(chain.orders, { name: 'Ana', hasHome: true });
+  assert.deepStrictEqual(plan.actions.map((a) => a.type), ['tool', 'mine', 'smelt', 'go_home', 'deposit']);
+  assert.deepStrictEqual([plan.actions[2].target, plan.actions[2].count], ['raw_iron', 32]);
+  assert.deepStrictEqual(plan.actions[4].items, ['iron_ingot']);
+  assert.deepStrictEqual(parseChain('cari batu lalu bangun istana'), { unknown: 'bangun istana' });
+  assert.strictEqual(parseChain('halo aether, apa kabar'), null);
+  assert.strictEqual(parseChain('aether halo, pulang'), null);
+  assert.strictEqual(parseChain('cari kayu dan batu').orders.length, 2);
+});
+
+test('taking from a barrel is understood', () => {
+  assert.deepStrictEqual(parseOrder('aether ambil 16 besi dari barrel'), { type: 'take', items: ['raw_iron', 'iron_ingot'], explicit: 16, give: false });
+  assert.deepStrictEqual(parseOrder('ambil pickaxe batu di peti').items, ['stone_pickaxe']);
+  assert.strictEqual(parseOrder('ambil kayu dari peti kasih ke aku').give, true);
+});
+
+test('items come out of a barrel and the player is told when done', async () => {
+  const { bot, blocks, brain } = setup();
+  blocks.set('3,64,0', 'barrel');
+  const taken = [];
+  bot.openContainer = async () => ({ containerItems: () => [{ name: 'iron_ingot', type: 7, count: 20 }],
+    withdraw: async (type, _meta, n) => taken.push([type, n]), close() {} });
+  brain.runOrders([parseOrder('ambil 5 besi dari barrel')], 'Ana');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepStrictEqual(taken, [[7, 5]]);
+  assert.ok(bot.said.some((line) => line.startsWith('Selesai: ambil besi')));
+});
+
+test('a stuck order says which step and why', async () => {
+  const { bot, brain } = setup();
+  brain.runOrders([parseOrder('ambil besi dari peti')], 'Ana');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(bot.said.some((line) => line.startsWith('Mentok waktu ambil besi')), bot.said.join('|'));
+});
+
+test('smelting in a chain gathers its own fuel', async () => {
+  const { bot, bag, brain, change } = setup();
+  change('raw_iron', 3); change('cobblestone', 8); change('oak_planks', 8); change('stone_pickaxe', 1);
+  brain.runOrders(parseChain('lebur besi terus taruh di peti').orders, 'Ana');
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  assert.strictEqual(bag.get('iron_ingot'), 3);
+  assert.ok(bot.said.some((line) => line.startsWith('Mentok waktu simpan besi')), bot.said.join('|'));
 });
